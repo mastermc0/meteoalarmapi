@@ -85,7 +85,11 @@ class TestMeteoalert(unittest.TestCase):
         self.assertEqual(type(data), dict)
         self.assertGreater(len(data), 0)
 
-    def test_wrong_country_name(self):
+    @requests_mock.mock()
+    def test_wrong_country_name(self, m):
+        # MeteoAlarm answers an unknown country with a 404. Mocked, so the
+        # tests don't depend on MeteoAlarm being up.
+        m.get("/feeds/meteoalarm-legacy-atom-wrong_country_name", status_code=404)
         meteo = Meteoalert("wrong_country_name", "some_city", "some-lang")
         self.assertRaises(WrongCountry, meteo.get_alert)
 
