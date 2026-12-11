@@ -2,7 +2,6 @@
 
 import asyncio
 import inspect
-import re
 import sys
 import unittest
 from unittest import mock
@@ -21,27 +20,33 @@ from meteoalarmapi import (
     WrongCountry,
     async_update_geocodes,
 )
-from meteoalarmapi.meteoalert import GEOCODES_FALLBACK, GEOCODES_LISTING
+from meteoalarmapi import meteoalert as core
+from meteoalarmapi.aio import async_get_aliases
+from meteoalarmapi.meteoalert import ALIASES_FALLBACK, GEOCODES_FALLBACK, GEOCODES_LISTING
 
 from .test_meteoalarmapi import (
+    ALIASES_URL,
     BELFAST,
+    FEED,
+    FIXTURE_TIMES,
+    FRANCE,
     GEOCODES_FILES,
     LISTING,
     MULTIPLE,
-    NORWAY,
     UK_CODES,
+    FixtureMixin,
     clock,
+    fixture_identifiers,
+    identifiers,
     read,
 )
 
-FEED = "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-"
-WARNINGS = "https://feeds.meteoalarm.org/api/v1/warnings/feeds-"
 NEWEST = GEOCODES_FILES + "master/MeteoAlarm_Geocodes_2026_07_31.json"
 
 
 # aioresponses 0.7.9 predates aiohttp 3.14, which added a required
 # stream_writer argument to ClientResponse and asserts when a mocked body over
-# 64 KB pauses reading (ireland_sample.xml is 600 KB). These two patches do
+# 64 KB pauses reading (ireland_sample.json is 300 KB). These two patches do
 # what the open fixes pnuckowski/aioresponses#288 and #292 do; drop them once
 # a release has them (pnuckowski/aioresponses#289).
 class _ClientResponse(aiohttp.ClientResponse):
@@ -75,12 +80,7 @@ def calls(m, url):
     return len(m.requests.get(("GET", URL(url)), []))
 
 
-def cap_calls(m):
-    return sorted(str(url).rsplit("/", 1)[-1][:8] for _, url in m.requests
-                  if "/api/v1/warnings/" in str(url))
-
-
-class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
+class TestAsyncMeteoalert(FixtureMixin, unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         patches, self.m = mock_http()
@@ -102,56 +102,46 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
     def meteo(self, *args, **kwargs):
         return AsyncMeteoalert(*args, session=self.session, **kwargs)
 
-    def register_multiple(self):
-        self.respond(FEED + "united-kingdom", body=read("uk_multiple_sample.xml"))
-        for uuid, name in MULTIPLE:
-            self.respond(WARNINGS + "united-kingdom/" + uuid,
-                         body=read(f"uk_multiple_detail_{name}.xml"))
+    def use_feed(self, country, fixture):
+        self.respond(FEED + country, body=read(fixture + ".json"))
+        self.set_clock(FIXTURE_TIMES[fixture])
 
-    def register_norway(self):
-        self.respond(FEED + "norway", body=read("norway_sample.xml"))
-        for uuid in NORWAY:
-            self.respond(re.compile(re.escape(WARNINGS + "norway/" + uuid)),
-                         body=read(f"norway_sample_detail_{uuid}.xml"))
+    def use_aliases(self):
+        self.respond(GEOCODES_LISTING, payload=LISTING)
+        self.respond(ALIASES_URL, body=read("aliases_sample.csv"))
 
     async def test_get_alert(self):
-        self.respond(FEED + "united-kingdom", body=read("uk_sample.xml"))
-        self.respond(re.compile(re.escape(WARNINGS + "united-kingdom/")),
-                     body=read("uk_nothern_ireland_sample_detail.xml"))
-
+        self.use_feed("united-kingdom", "uk_sample")
         data = await self.meteo("United-Kingdom", "Northern Ireland").async_get_alert()
-        self.assertEqual(type(data), dict)
-        self.assertGreater(len(data), 0)
+        self.assertEqual(data["event"], "Yellow ice warning")
 
     async def test_retrieve_alert_by_code(self):
-        self.respond(FEED + "ireland", body=read("ireland_sample.xml"))
-        self.respond(re.compile(re.escape(WARNINGS + "ireland/")),
-                     body=read("ireland_sample_detail.xml"))
-
+        self.use_feed("ireland", "ireland_sample")
         self.assertGreater(len(await self.meteo("Ireland", "EI25").async_get_alert()), 0)
         self.assertEqual(await self.meteo("Ireland", "FAKE").async_get_alert(), {})
 
     async def test_language(self):
-        self.respond(FEED + "france", body=read("france_sample.xml"))
-        self.respond(re.compile(re.escape(WARNINGS + "france/")),
-                     body=read("france_sample_detail.xml"))
+        self.use_feed("france", "france_sample")
+        self.use_aliases()
 
         data = await self.meteo("France", "Haute Savoie", "fr-FR").async_get_alert()
         self.assertEqual(data["language"], "fr-FR")
         self.assertGreater(len(await self.meteo("France", "FR822").async_get_alert()), 0)
-        # the EMMA_ID in an entry's link, as a province or from geocodes (#28)
+        # the EMMA_ID a NUTS3 code is an alias of, as a province or from geocodes
         self.assertGreater(len(await self.meteo("France", "fr033").async_get_alert()), 0)
         meteo = self.meteo("France", geocodes={"codes": ["FR035"], "known": ["FR035"]})
         self.assertEqual(len(await meteo.async_get_alerts()), 2)
         self.assertTrue(meteo.geocodes_outdated)
+        # downloaded once and kept
+        self.assertEqual(calls(self.m, ALIASES_URL), 1)
 
     async def test_get_alerts_order(self):
-        self.register_multiple()
+        self.use_feed("united-kingdom", "uk_multiple_sample")
         meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar")
 
         with clock("2026-10-24T12:00:00"):
             events = [a["event"] for a in await meteo.async_get_alerts()]
-        # fetched concurrently, but the two equal yellows still keep feed order
+        # the two equal yellows keep feed order
         self.assertEqual(events, ["Amber wind warning", "Yellow rain warning", "Yellow wind warning"])
 
         with clock("2026-10-25T16:00:00"):
@@ -162,7 +152,7 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(alert["awareness_level"], "3; Orange; Severe")
 
     async def test_get_alerts_without_expired(self):
-        self.register_multiple()
+        self.use_feed("united-kingdom", "uk_multiple_sample")
         meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar")
 
         with clock("2026-10-25T16:00:00"):
@@ -171,51 +161,34 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
         with clock("2026-10-26T12:00:00"):
             self.assertEqual(await meteo.async_get_alerts(include_expired=False), [])
             self.assertEqual(len(await meteo.async_get_alerts()), 3)
+        # 48 hours after they expire they're left out
+        with clock("2026-10-27T21:00:00"):
+            self.assertEqual(await meteo.async_get_alerts(), [])
+            self.assertEqual(await meteo.async_suggest_areas("Highlands"), [])
 
     async def test_cap_message_fields(self):
-        self.register_multiple()
+        self.use_feed("united-kingdom", "uk_multiple_sample")
         with clock("2026-10-24T12:00:00"):
             alert = await self.meteo("United-Kingdom", "Highlands & Eilean Siar").async_get_alert()
-        self.assertEqual(alert["identifier"], "2.49.0.0.826.0.GB_261024074259_34b39a5a.v2.0.W")
+        self.assertEqual(alert["identifier"], MULTIPLE["amber_wind"])
         self.assertEqual(alert["message_type"], "Update")
         self.assertEqual(alert["sent"], "2026-10-24T07:42:59+00:00")
 
-    async def test_missing_cap_document_skipped(self):
-        self.respond(WARNINGS + "united-kingdom/" + MULTIPLE[1][0], status=404)
-        self.register_multiple()
-        meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar")
-
-        with clock("2026-10-24T12:00:00"):
-            events = [a["event"] for a in await meteo.async_get_alerts()]
-        self.assertEqual(events, ["Yellow rain warning", "Yellow wind warning"])
-
-    async def test_cap_document_server_error(self):
-        self.respond(WARNINGS + "united-kingdom/" + MULTIPLE[1][0], status=503)
-        self.register_multiple()
-        meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar")
-        with self.assertRaises(ServerError):
-            await meteo.async_get_alerts()
-
     async def test_unexpected_responses(self):
-        """A 200 that isn't a feed or CAP document raises UnexpectedError, as
-        with Meteoalert"""
+        """A 200 that isn't a feed raises UnexpectedError, as with Meteoalert"""
         meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar")
-        self.respond(FEED + "united-kingdom", body="<html><body>Back soon<br></body></html>",
-                     repeat=False)
-        with self.assertRaisesRegex(UnexpectedError, "not XML"):
-            await meteo.async_get_alerts()
         self.respond(FEED + "united-kingdom", body="<html><body>Back soon</body></html>",
                      repeat=False)
-        with self.assertRaisesRegex(UnexpectedError, "<html> instead of <feed>"):
+        with self.assertRaisesRegex(UnexpectedError, "not JSON"):
+            await meteo.async_get_alerts()
+        self.respond(FEED + "united-kingdom", body='{"error": "maintenance"}', repeat=False)
+        with self.assertRaisesRegex(UnexpectedError, "no list of warnings"):
             await meteo.async_suggest_areas()
-        self.respond(FEED + "united-kingdom", body=b"<feed>\xff\xfe</feed>", repeat=False)
+        self.respond(FEED + "united-kingdom", body=b'{"warnings": ["\xff\xfe"]}', repeat=False)
         with self.assertRaisesRegex(UnexpectedError, "not UTF-8"):
             await meteo.async_get_alerts()
-
-        self.respond(WARNINGS + "united-kingdom/" + MULTIPLE[1][0], body="<alert><info>")
-        self.register_multiple()
-        with self.assertRaisesRegex(UnexpectedError, "not XML"):
-            await meteo.async_get_alerts()
+        self.respond(FEED + "united-kingdom", body='{"warnings": []}', repeat=False)
+        self.assertEqual(await meteo.async_get_alerts(), [])
 
     async def test_feed_not_found(self):
         self.respond(FEED + "atlantis", status=404)
@@ -232,18 +205,16 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls(self.m, FEED + "poland"), 2)
 
     async def test_server_error_retried(self):
-        """A 5xx from the feed or a CAP document is retried once, RETRY_DELAY
-        seconds later, as with Meteoalert"""
+        """A 5xx is retried once, RETRY_DELAY seconds later, as with Meteoalert"""
         self.respond(FEED + "united-kingdom", status=500, body="Internal Server Error",
                      repeat=False)
-        self.respond(WARNINGS + "united-kingdom/" + MULTIPLE[1][0], status=503, repeat=False)
-        self.register_multiple()
+        self.use_feed("united-kingdom", "uk_multiple_sample")
         meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar")
         with clock("2026-10-24T12:00:00"), \
                 mock.patch("meteoalarmapi.meteoalert.RETRY_DELAY", 2), \
                 mock.patch("meteoalarmapi.aio.asyncio.sleep") as sleep:
             self.assertEqual((await meteo.async_get_alert())["event"], "Amber wind warning")
-        self.assertEqual(sleep.await_args_list, [mock.call(2), mock.call(2)])
+        self.assertEqual(sleep.await_args_list, [mock.call(2)])
         self.assertEqual(calls(self.m, FEED + "united-kingdom"), 2)
 
     async def test_server_not_reachable(self):
@@ -257,10 +228,12 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
             await self.meteo("Poland", "Krakow").async_get_alert()
 
     async def test_requests_use_timeout(self):
-        self.register_multiple()
-        await self.meteo("United-Kingdom", "Highlands & Eilean Siar").async_get_alerts()
+        self.use_feed("france", "france_sample")
+        self.use_aliases()
+        await self.meteo("France", "FR035").async_get_alerts()
         requests = [call for calls in self.m.requests.values() for call in calls]
-        self.assertEqual(len(requests), 4)
+        # the feed, the listing and the aliases file
+        self.assertEqual(len(requests), 3)
         for call in requests:
             timeout = call.kwargs["timeout"]
             self.assertEqual((timeout.sock_connect, timeout.sock_read), (10, 10))
@@ -269,7 +242,7 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.session.closed)
 
     async def test_point_match(self):
-        self.register_norway()
+        self.use_feed("norway", "norway_sample")
 
         async def events(lat, lon, province=None):
             meteo = self.meteo("Norway", province, latitude=lat, longitude=lon)
@@ -282,22 +255,20 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await events(60.392, 5.324, "Coast and fjords in Rogaland"),
                          ["Coast and fjords in Hordaland", "Coast and fjords in Rogaland"])
 
-    async def test_alert_fetched_once(self):
-        self.register_norway()
+    async def test_alert_listed_once(self):
+        self.use_feed("norway", "norway_sample")
         alerts = await self.meteo("Norway", "deler av Østlandet").async_get_alerts()
         self.assertEqual([a["event"] for a in alerts], ["Flood"])
-        self.assertEqual(cap_calls(self.m), ["15082db6"])
 
     async def test_suggest_areas(self):
-        self.register_norway()
+        self.use_feed("norway", "norway_sample")
         meteo = self.meteo("Norway", "Rogaland")
         self.assertEqual(await meteo.async_suggest_areas(), ["Coast and fjords in Rogaland"])
-        self.register_norway()
         self.assertEqual(await meteo.async_suggest_areas("coast and fjords"),
                          ["Coast and fjords in Hordaland", "Coast and fjords in Rogaland"])
 
     async def test_partial_name(self):
-        self.register_norway()
+        self.use_feed("norway", "norway_sample")
         meteo = self.meteo("Norway", "Rogaland")
         self.assertEqual(await meteo.async_get_alerts(), [])
         self.assertFalse(meteo.province_matched)
@@ -309,23 +280,57 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(meteo.partial_areas, ["Coast and fjords in Rogaland"])
 
     async def test_geocode_match(self):
-        self.respond(FEED + "united-kingdom", body=read("uk_sample.xml"))
-        self.respond(re.compile(re.escape(WARNINGS + "united-kingdom/")),
-                     body=read("uk_nothern_ireland_sample_detail.xml"))
+        self.use_feed("united-kingdom", "uk_sample")
 
         meteo = self.meteo("United-Kingdom", latitude=BELFAST[0], longitude=BELFAST[1])
         self.assertEqual(await meteo.async_get_alerts(), [])
         self.assertFalse(meteo.geocodes_outdated)
 
         meteo = self.meteo("United-Kingdom", geocodes={"codes": ["UK108"], "known": UK_CODES})
-        self.assertEqual(len(await meteo.async_get_alerts()), 2)
-        self.assertEqual(cap_calls(self.m), ["a4647d38", "bca9d20a"])
+        self.assertEqual(identifiers(await meteo.async_get_alerts()),
+                         fixture_identifiers("uk_sample", "a4647d38", "bca9d20a"))
         self.assertFalse(meteo.geocodes_outdated)
 
         meteo = self.meteo("United-Kingdom",
                            geocodes={"codes": ["UK108"], "known": UK_CODES[:-1]})
         self.assertEqual(len(await meteo.async_get_alerts()), 2)
         self.assertTrue(meteo.geocodes_outdated)
+
+    async def test_geocodes_match_aliases(self):
+        self.use_feed("france", "france_sample")
+        self.use_aliases()
+        meteo = self.meteo("France", geocodes={"codes": ["FR035"], "known": FRANCE})
+        self.assertEqual(identifiers(await meteo.async_get_alerts()),
+                         fixture_identifiers("france_sample", ""))
+        self.assertFalse(meteo.geocodes_outdated)
+
+    async def test_get_aliases(self):
+        """async_get_aliases() shares the download with get_aliases()"""
+        self.use_aliases()
+        with clock("2026-10-29T12:00:00"):
+            aliases = await async_get_aliases(self.session)
+        self.assertEqual(aliases[("NUTS3", "FR718")], "FR035")
+        self.assertIs(core._aliases["map"], aliases)
+        with clock("2026-10-30T11:00:00"):
+            self.assertIs(core.get_aliases(), aliases)
+        self.assertEqual(calls(self.m, ALIASES_URL), 1)
+
+        # a day later the listing is read again; if it fails, they're kept
+        self.m.clear()
+        self.respond(GEOCODES_LISTING, status=503)
+        with clock("2026-10-31T12:00:00"):
+            self.assertIs(await async_get_aliases(self.session), aliases)
+
+    async def test_get_aliases_without_listing(self):
+        self.respond(GEOCODES_LISTING, status=503)
+        ref, name = ALIASES_FALLBACK
+        pinned = f"{GEOCODES_FILES}{ref}/{name}"
+        self.respond(pinned, status=503, repeat=False)
+        self.respond(pinned, status=503, repeat=False)
+        with self.assertRaises(ServerError):
+            await async_get_aliases(self.session)
+        self.respond(pinned, body=read("aliases_sample.csv"))
+        self.assertEqual((await async_get_aliases(self.session))[("FIPS", "EI04")], "IE007")
 
     def test_session_required(self):
         self.assertRaises(TypeError, AsyncMeteoalert, "Norway", "Oslo")

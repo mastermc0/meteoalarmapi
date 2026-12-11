@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## meteoalarmapi 0.11.0 - Unreleased
+- Alerts are read from MeteoAlarm's JSON API (`api/v1/warnings/feeds-<country>`) instead of the legacy Atom feed (`feeds/meteoalarm-legacy-atom-<country>`) and one CAP document per alert (#45). The JSON feed has each whole CAP alert, so an update is one request, and on 11 Dec 2026 it failed far less often: 15% of requests against 68% for the Atom feed. The alerts' fields, ranking and exceptions are the same. Both `Meteoalert` and `AsyncMeteoalert` change.
+- The JSON feed also lists green warnings (awareness level 1: no warning) and about five days of expired ones. Both are left out, as the Atom feed did: green ones always, expired ones 48 hours after they expire (`EXPIRED_KEEP`). `include_expired=False` still leaves out all expired alerts.
+- A province name now matches an area's name in any of the warning's languages, such as 'Vlissingen' as well as 'Flushing'. `suggest_areas()` and `partial_areas` list every language's names too.
+- The JSON feed gives areas as the national services send them, so France, Belgium, Romania, Bulgaria, Hungary and North Macedonia have NUTS codes, Ireland FIPS codes and Czechia CISORP codes, without the EMMA_ID that the Atom feed's links named. To match these by point or EMMA_ID code, the library downloads MeteoAlarm's aliases file (`MeteoAlarm_Geocodes-Aliases_<date>.csv`, 40 KB, beside the geocodes file) when first needed, keeps it in memory and checks for a newer one daily (`get_aliases()`, `async_get_aliases()`). If it can't be downloaded and there's no earlier copy, that `get_alerts()` raises `ServerError` or `UnexpectedError`. Names, and codes the feed gives directly, never need it. Checked against the Atom feed on 11 Dec 2026: all 1,404 alerts in both feeds got the same EMMA_IDs.
+- `AsyncMeteoalert` reads the feed in the event loop's default executor, since some countries' feeds are over 10 MB.
+- `xmltodict` is no longer a dependency.
+
 ## meteoalarmapi 0.10.0 - Unreleased
 - A request that gets a 5xx from MeteoAlarm is retried once, `RETRY_DELAY` (2) seconds later, before `ServerError` is raised. MeteoAlarm's servers return brief, random 500s that pass within seconds (#43): measured on 11 Dec 2026, a retry 2 seconds later succeeded for 6 of 9 failed requests. This covers the feed, each CAP document and the geocodes files, in both `Meteoalert` and `AsyncMeteoalert`. Other errors, such as a 404 or a timeout, aren't retried.
 

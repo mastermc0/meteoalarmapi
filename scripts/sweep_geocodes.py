@@ -8,11 +8,13 @@ file; it needs the network, so it isn't part of the tests:
 Without a path it downloads the newest file (33 MB). It reports:
 - areas: whether a point inside each area resolves to that area. Nested
   areas (such as Lithuania's municipalities in counties) show as overlaps.
-- feeds: for each country, the codes its feed uses, the entries with neither
-  a polygon nor an EMMA_ID (in a geocode or a link), any EMMA_IDs missing from
-  the file, and an end-to-end get_alerts() for one warned area with no polygon.
+- aliases: the newest aliases file, and whether ALIASES_FALLBACK pins it.
+- feeds: for each country, the codes its JSON feed uses, the areas with
+  neither a polygon nor an EMMA_ID (as a geocode or through the aliases
+  file), any EMMA_IDs missing from the file, and an end-to-end get_alerts()
+  for one warned area with no polygon.
 
-It exits with 1 when an area, a warned area or a feed entry can't be matched
+It exits with 1 when an area, a warned area or a feed area can't be matched
 by a point.
 """
 
@@ -21,14 +23,18 @@ import os
 import sys
 import time
 
-import xmltodict
-
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from meteoalarmapi import Meteoalert
+from meteoalarmapi import Meteoalert, ServerError, UnexpectedError
 from meteoalarmapi.meteoalert import (
+    ALIASES_FALLBACK,
+    ALIASES_NAME,
     GEOCODES_FILE,
     _get,
+    _listing,
+    _newest_geocodes_name,
+    _parse_feed,
+    get_aliases,
     iter_geocodes,
     latest_geocodes_name,
     point_in_geometry,
@@ -114,12 +120,21 @@ def sweep_areas(areas):
     return failures
 
 
+def sweep_aliases():
+    """One line about the aliases file, and whether the pinned one is older"""
+    newest = _newest_geocodes_name(_listing(), ALIASES_NAME, "aliases")
+    count = len(get_aliases())
+    pinned = newest == ALIASES_FALLBACK[1]
+    return f"aliases: {newest}, {count} codes, pinned: {pinned}", not pinned
+
+
 def sweep_feed(country, areas):
     """One line about the country's feed, and whether a warned area failed"""
-    entries = (xmltodict.parse(_get(Meteoalert.endpoint.format(country)).content)
-               .get("feed") or {}).get("entry") or []
-    if not isinstance(entries, list):
-        entries = [entries]
+    meteo = Meteoalert(country, geocodes={"codes": [], "known": []})
+    alerts = meteo._alerts(_parse_feed(_get(meteo._feed_url()).content.decode("utf-8")))
+    # every area, once per alert and language
+    entries = [entry for alert in alerts for entry in meteo._entries(alert)]
+    meteo._aliases = get_aliases()
     kinds = collections.Counter()
     for entry in entries:
         geocodes = entry.get("cap:geocode")
@@ -127,19 +142,20 @@ def sweep_feed(country, areas):
             if isinstance(geocode, dict):
                 kinds[geocode.get("valueName")] += 1
     with_polygon = sum(bool(entry.get("cap:polygon")) for entry in entries)
-    # EMMA_IDs from the geocodes and the links (NUTS and FIPS feeds have them
-    # only in the links)
-    codes = set().union(*(Meteoalert.emma_ids(entry) for entry in entries))
+    # EMMA_IDs from the geocodes and the aliases (NUTS, FIPS and CISORP feeds
+    # have them only through the aliases)
+    codes = set().union(*(meteo._entry_emma_ids(entry) for entry in entries))
     missing = sorted(code for code in codes if code not in areas)
-    # entries a point can never match
-    unmatchable = sum(not entry.get("cap:polygon") and not Meteoalert.emma_ids(entry)
+    # areas a point can never match
+    unmatchable = sum(not entry.get("cap:polygon") and not meteo._entry_emma_ids(entry)
                       for entry in entries)
 
-    line = (f"{country:27} entries={len(entries):3} polygons={with_polygon:3} "
+    line = (f"{country:27} areas={len(entries):4} polygons={with_polygon:4} "
             f"codes={dict(kinds)} no polygon or EMMA_ID={unmatchable} "
             f"missing from file={missing}")
     warned = sorted(code for code in codes - set(missing) if any(
-        code in Meteoalert.emma_ids(entry) and not entry.get("cap:polygon") for entry in entries))
+        code in meteo._entry_emma_ids(entry) and not entry.get("cap:polygon")
+        for entry in entries))
     if not warned:
         return line, bool(unmatchable)
 
@@ -165,9 +181,16 @@ def main(path=None):
     print(f"{name}: {len(areas)} areas, read in {time.perf_counter() - started:.1f}s")
 
     failed = bool(sweep_areas(areas))
+    line, aliases_failed = sweep_aliases()
+    print(line)
+    failed |= aliases_failed
     print()
     for country in COUNTRIES:
-        line, feed_failed = sweep_feed(country, areas)
+        try:
+            line, feed_failed = sweep_feed(country, areas)
+        except (ServerError, UnexpectedError) as err:
+            # MeteoAlarm returns random 500s: report the country and go on
+            line, feed_failed = f"{country:27} failed: {err}", True
         print(line)
         failed |= feed_failed
     return 1 if failed else 0

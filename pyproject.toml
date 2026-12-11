@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "meteoalarmapi"
-version = "0.10.0"
+version = "0.11.0"
 description = "Weather alerts for European regions from MeteoAlarm.org. A maintained fork of meteoalertapi."
 readme = "README.md"
 license = "MIT"
@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Rolf Berkenbosch" }]
 maintainers = [{ name = "mastermc0" }]
-dependencies = ["requests", "xmltodict"]
+dependencies = ["requests"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
