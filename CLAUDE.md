@@ -22,7 +22,7 @@ CI runs both on Python 3.10–3.14 (`.github/workflows/tests.yml`).
 - Keep the public API compatible: `Meteoalert`, `get_alert()`, `get_alerts()`, `suggest_areas()`, the alert keys, and the exceptions `WrongCountry`, `ServerError` and `UnexpectedError`. Home Assistant depends on them. The same goes for `AsyncMeteoalert` and its `async_` methods, and a change to one client goes in the other too.
 - Semantic versioning in 0.x: new features bump the minor version, fixes the patch version. A breaking change needs a minor bump and a CHANGELOG entry saying so.
 - Add a CHANGELOG entry under the unreleased version for any user-visible change, and update the README's "What changed from meteoalertapi" list if relevant.
-- Every network call has a timeout (`TIMEOUT`; with aiohttp, as `sock_connect`/`sock_read`, not a total, so the 33 MB geocodes file isn't cut off). Errors raise the library's exceptions, never print.
+- Every network call has a timeout (`TIMEOUT`, or `FEED_TIMEOUT` (60 s) for reading a country's feed, since Germany's 13 MB JSON feed takes 20–30 s to start; with aiohttp, as `sock_connect`/`sock_read`, not a total, so the 33 MB geocodes file isn't cut off). Errors raise the library's exceptions, never print.
 - Python 3.10+. The only required dependency is `requests` (`xmltodict` was dropped in 0.11.0); `aiohttp` is the optional `async` extra (`pip install "meteoalarmapi[async]"`) and is in the `test` extra.
 
 ## Releases

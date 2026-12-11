@@ -32,6 +32,10 @@ class UnexpectedError(Exception):
 # CAP severities, least to most severe
 SEVERITIES = ["Unknown", "Minor", "Moderate", "Severe", "Extreme"]
 TIMEOUT = 10
+# The wait for each read of a country's feed, the first byte included. Some
+# feeds are large and slow to start: Germany's (13 MB) took 22-30 seconds to
+# its first byte on 11 Dec 2026. Connecting still has TIMEOUT.
+FEED_TIMEOUT = 60
 # Seconds to wait before the one retry after a 5xx: MeteoAlarm's servers
 # return brief, random 500s that usually pass within seconds
 RETRY_DELAY = 2
@@ -163,12 +167,13 @@ def _parse_feed(text):
     return warnings
 
 
-def _request(url):
+def _request(url, read_timeout=None):
     """requests.get(url), retried once after RETRY_DELAY when the server
-    returns a 5xx. Other errors raise UnexpectedError."""
+    returns a 5xx. Other errors raise UnexpectedError. read_timeout replaces
+    TIMEOUT for each read."""
     for retry in (False, True):
         try:
-            response = requests.get(url, timeout=TIMEOUT)
+            response = requests.get(url, timeout=(TIMEOUT, read_timeout or TIMEOUT))
         except Exception as err:
             raise UnexpectedError(str(err)) from err
         if response.status_code < 500 or retry:
@@ -708,7 +713,7 @@ class Meteoalert(_MeteoalertBase):
         return self._suggested_areas(alerts, name)
 
     def _fetch(self, url):
-        """The response text, raising WrongCountry for a 404"""
-        response = _request(url)
+        """The feed's text, raising WrongCountry for a 404"""
+        response = _request(url, read_timeout=FEED_TIMEOUT)
         self.check_status_code(response.status_code)
         return _decode(response.content, url)

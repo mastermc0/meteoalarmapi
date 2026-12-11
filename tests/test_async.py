@@ -231,12 +231,14 @@ class TestAsyncMeteoalert(FixtureMixin, unittest.IsolatedAsyncioTestCase):
         self.use_feed("france", "france_sample")
         self.use_aliases()
         await self.meteo("France", "FR035").async_get_alerts()
-        requests = [call for calls in self.m.requests.values() for call in calls]
-        # the feed, the listing and the aliases file
-        self.assertEqual(len(requests), 3)
-        for call in requests:
-            timeout = call.kwargs["timeout"]
-            self.assertEqual((timeout.sock_connect, timeout.sock_read), (10, 10))
+        # the feed, the listing and the aliases file; the feed may take a
+        # minute to start (Germany's)
+        timeouts = {str(url): call.kwargs["timeout"]
+                    for (_, url), calls in self.m.requests.items() for call in calls}
+        self.assertEqual(len(timeouts), 3)
+        for url, timeout in timeouts.items():
+            read = 60 if url == FEED + "france" else 10
+            self.assertEqual((timeout.sock_connect, timeout.sock_read), (10, read), url)
             self.assertIsNone(timeout.total)
         # the caller's session is left open
         self.assertFalse(self.session.closed)

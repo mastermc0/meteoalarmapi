@@ -368,6 +368,19 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
             meteo = Meteoalert("United-Kingdom", area)
             self.assertTrue(any(meteo.is_location_match(e, area) for e in areas), area)
 
+    @requests_mock.mock()
+    def test_timeouts(self, m):
+        """Every request has a timeout for connecting and each read; reading
+        the feed may take a minute to start (Germany's)"""
+        self.use_feed(m, "france", "france_sample")
+        self.use_aliases(m)
+        Meteoalert("France", "FR035").get_alerts()
+        self.assertEqual({r.url: r.timeout for r in m.request_history}, {
+            FEED + "france": (10, 60),
+            GEOCODES_LISTING: (10, 10),
+            ALIASES_URL: (10, 10),
+        })
+
     def test_server_not_reachable(self):
         meteo = Meteoalert("poland", "krakow", "en-US")
         meteo.endpoint = "https://simulate-dns-problem-with-meteo.zzzzzz/{0}"

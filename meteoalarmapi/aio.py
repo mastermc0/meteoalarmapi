@@ -35,25 +35,26 @@ from .meteoalert import (
 )
 
 
-def _timeout():
-    # Like requests' timeout=TIMEOUT: a limit on connecting and on each read,
-    # not on the whole download, which for the geocodes file is 33 MB
-    return aiohttp.ClientTimeout(sock_connect=_core.TIMEOUT, sock_read=_core.TIMEOUT)
+def _timeout(read_timeout=None):
+    # Like requests' timeout: a limit on connecting and on each read, not on
+    # the whole download, which for the geocodes file is 33 MB
+    return aiohttp.ClientTimeout(sock_connect=_core.TIMEOUT,
+                                 sock_read=read_timeout or _core.TIMEOUT)
 
 
-async def _request(session, url):
+async def _request(session, url, read_timeout=None):
     """(status code, body), with the body read only for a 200. Retried once
     after RETRY_DELAY when the server returns a 5xx, like Meteoalert."""
     for retry in (False, True):
-        status, body = await _request_once(session, url)
+        status, body = await _request_once(session, url, read_timeout)
         if status < 500 or retry:
             return status, body
         await asyncio.sleep(_core.RETRY_DELAY)
 
 
-async def _request_once(session, url):
+async def _request_once(session, url, read_timeout=None):
     try:
-        async with session.get(url, timeout=_timeout()) as response:
+        async with session.get(url, timeout=_timeout(read_timeout)) as response:
             body = await response.read() if response.status == 200 else None
             return response.status, body
     except Exception as err:
@@ -165,7 +166,7 @@ class AsyncMeteoalert(_MeteoalertBase):
         """The feed's alerts. Some feeds are over 10 MB, so they're decoded and
         read in the event loop's default executor, so as not to block the loop."""
         url = self._feed_url()
-        status, body = await _request(self.session, url)
+        status, body = await _request(self.session, url, _core.FEED_TIMEOUT)
         self.check_status_code(status)
         return await asyncio.get_running_loop().run_in_executor(
             None, self._read_feed, body, url)
