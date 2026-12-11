@@ -70,11 +70,17 @@ The aliases file (40 KB, from the same place) is downloaded only when it's neede
 
 Each alert also has the CAP message fields `identifier`, `message_type` (`Alert`, `Update` or `Cancel`), `references` and `sent`, so you can follow a warning across updates and tell when one is cancelled.
 
-Alerts are read from MeteoAlarm's JSON API (`feeds.meteoalarm.org/api/v1/warnings/feeds-<country>`), one request per update. Green warnings (awareness level 1, meaning no warning) are left out, and so are warnings that expired more than 48 hours ago. Expired warnings within those 48 hours are returned; pass `include_expired=False` to leave them out too. Future alerts, which haven't started yet, are kept:
+Alerts are read from MeteoAlarm's JSON API (`feeds.meteoalarm.org/api/v1/warnings/feeds-<country>`), one request per update. By default green warnings (awareness level 1, meaning no warning) are left out, and so are warnings that expired more than 48 hours ago. Expired warnings within those 48 hours are returned; pass `include_expired=False` to leave them out too. Future alerts, which haven't started yet, are kept:
 
 ```python
 for alert in meteo.get_alerts(include_expired=False):
     print(alert['event'], alert['onset'], alert['expires'])
+
+# Also green alerts, ranked below every other, and every expired alert the
+# feed still has (about five days), or those that expired within a day
+from datetime import timedelta
+meteo = Meteoalert('spain', 'Ibiza', include_green=True, expired_max_age=None)
+meteo = Meteoalert('spain', 'Ibiza', expired_max_age=timedelta(days=1))
 ```
 
 Alerts are ranked with current ones first, then by awareness level (`awareness_level`, e.g. `3; Orange; Severe`), then by CAP severity. Alerts that rank equally keep their order in the feed.
@@ -110,7 +116,7 @@ Reading the feed (over 10 MB for some countries) and the geocodes file runs in t
 - `get_alert()` returns the most severe current alert. Before, it returned the first match in the feed, so a yellow warning could hide an amber one.
 - New `get_alerts()` returns every matching alert, most severe first.
 - `get_alerts(include_expired=False)` leaves out expired alerts, which feeds keep for a while. Future alerts are kept.
-- Alerts come from MeteoAlarm's JSON API instead of the legacy Atom feed and a CAP document per alert: one request instead of many, and far fewer server errors. Green (no warning) alerts and those that expired over 48 hours ago are left out, as the Atom feed did. Area names match in any of the warning's languages (0.11.0).
+- Alerts come from MeteoAlarm's JSON API instead of the legacy Atom feed and a CAP document per alert: one request instead of many, and far fewer server errors. By default green (no warning) alerts and those that expired over 48 hours ago are left out, as the Atom feed did; `include_green` and `expired_max_age` keep them. Area names match in any of the warning's languages (0.11.0).
 - Alerts can be matched by a latitude and longitude inside the alert's area, for feeds without provinces (meteoalert-api#35) (0.5.0).
 - Points also match areas given only as EMMA_ID codes, using MeteoAlarm's geocodes file downloaded once by `update_geocodes()` (0.5.0).
 - An asyncio client, `AsyncMeteoalert`, on aiohttp with a session you pass in (`pip install "meteoalarmapi[async]"`) (0.6.0).

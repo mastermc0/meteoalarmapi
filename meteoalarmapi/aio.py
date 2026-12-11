@@ -142,9 +142,11 @@ class AsyncMeteoalert(_MeteoalertBase):
     """
 
     def __init__(self, country, province=None, language="en-GB",
-                 latitude=None, longitude=None, geocodes=None, *, session, partial=False):
+                 latitude=None, longitude=None, geocodes=None, *, session, partial=False,
+                 include_green=False, expired_max_age=_core.EXPIRED_MAX_AGE):
         super().__init__(country, province, language, latitude, longitude, geocodes,
-                         partial=partial)
+                         partial=partial, include_green=include_green,
+                         expired_max_age=expired_max_age)
         self.session = session
 
     async def async_get_alert(self):

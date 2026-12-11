@@ -43,8 +43,9 @@ RETRY_DELAY = 2
 # https://meteoalarm.org?geocode=EMMA_ID:FR035
 LINK_EMMA_ID = re.compile(r"[?&]geocode=EMMA_ID:(\w+)")
 # The JSON feed keeps about five days of expired warnings; the legacy Atom
-# feed kept them for about two days after they ended, so do the same
-EXPIRED_KEEP = timedelta(hours=48)
+# feed kept them for about two days after they ended, so by default do the
+# same (the expired_max_age option)
+EXPIRED_MAX_AGE = timedelta(hours=48)
 # A province that looks like an EMMA_ID code (FR035, CZ03101), which may need
 # the aliases file to match a feed that gives areas as NUTS or other codes
 EMMA_ID_CODE = re.compile(r"[A-Za-z]{2}\d{3,}")
@@ -378,7 +379,8 @@ class _MeteoalertBase:
     endpoint = "https://feeds.meteoalarm.org/api/v1/warnings/feeds-{0}"
 
     def __init__(self, country, province=None, language="en-GB",
-                 latitude=None, longitude=None, geocodes=None, *, partial=False):
+                 latitude=None, longitude=None, geocodes=None, *, partial=False,
+                 include_green=False, expired_max_age=EXPIRED_MAX_AGE):
         """Alerts for a province (name or EMMA_ID code), a point, or both.
 
         latitude/longitude match alerts whose area polygon contains the point,
@@ -401,6 +403,14 @@ class _MeteoalertBase:
         province as a whole name or code, and partial_areas lists the areas
         in the feed whose names contain the province (whatever partial is).
         Together they tell when a name is likely only part of an area name.
+
+        The JSON feed also lists green alerts (awareness level 1: no
+        warning) and about five days of expired ones, which the legacy Atom
+        feed didn't. By default green ones are left out, and expired ones
+        once they expired more than expired_max_age (48 hours) ago, as the
+        Atom feed did. include_green=True keeps green ones, ranked below
+        every other alert; expired_max_age=None keeps every expired one the
+        feed has. These apply to suggest_areas() and partial_areas too.
         """
         if (latitude is None) != (longitude is None):
             raise ValueError("latitude and longitude must be given together")
@@ -413,6 +423,8 @@ class _MeteoalertBase:
         self.geocodes = geocodes
         self.geocodes_outdated = False
         self.partial = partial
+        self.include_green = include_green
+        self.expired_max_age = expired_max_age
         self.province_matched = False
         self.partial_areas = []
         self._aliases = {}
@@ -422,9 +434,9 @@ class _MeteoalertBase:
 
     def _alerts(self, warnings):
         """The CAP alerts in a JSON feed's warnings, in feed order, leaving out
-        repeats, green ones (awareness level 1: no warning) and those that
-        expired more than EXPIRED_KEEP ago. The legacy Atom feed listed
-        neither, and the JSON feed keeps days of them."""
+        repeats and, unless asked for, green ones (awareness level 1: no
+        warning) and those that expired more than expired_max_age ago. The
+        legacy Atom feed listed neither, and the JSON feed keeps days of them."""
         alerts, seen = [], set()
         for warning in warnings:
             alert = warning.get("alert") if isinstance(warning, dict) else None
@@ -433,7 +445,7 @@ class _MeteoalertBase:
             infos = [info for info in _as_list(alert.get("info")) if isinstance(info, dict)]
             identifier = alert.get("identifier")
             if (not infos or identifier is not None and identifier in seen
-                    or all(self._is_green(info) for info in infos)
+                    or not self.include_green and all(self._is_green(info) for info in infos)
                     or all(self._expired_long_ago(info.get("expires")) for info in infos)):
                 continue
             seen.add(identifier)
@@ -448,15 +460,16 @@ class _MeteoalertBase:
                 return bool(re.match(r"\s*1\b", str(parameter.get("value"))))
         return False
 
-    @staticmethod
-    def _expired_long_ago(expires):
+    def _expired_long_ago(self, expires):
+        if self.expired_max_age is None:
+            return False
         try:
             moment = datetime.fromisoformat(expires.replace("Z", "+00:00"))
         except (AttributeError, ValueError):
             return False
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=timezone.utc)
-        return moment <= _utcnow() - EXPIRED_KEEP
+        return moment <= _utcnow() - self.expired_max_age
 
     @staticmethod
     def _entries(alert):
@@ -562,12 +575,16 @@ class _MeteoalertBase:
         return data
 
     def alert_rank(self, data):
-        """Sort key for an alert: (not expired, awareness level, severity)"""
+        """Sort key for an alert: (not expired, not green, awareness level,
+        severity). A green alert (level 1: no warning, kept with
+        include_green=True) ranks below any other."""
         level = re.match(r"\s*(\d+)", data.get("awareness_level") or "")
+        level = int(level.group(1)) if level else 0
         severity = data.get("severity")
         return (
             not self.is_expired(data.get("expires")),
-            int(level.group(1)) if level else 0,
+            level != 1,
+            level,
             SEVERITIES.index(severity) if severity in SEVERITIES else 0,
         )
 

@@ -2,7 +2,7 @@ import copy
 import json
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import requests_mock
@@ -286,6 +286,34 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
         with clock("2026-10-27T12:00:00"):
             self.assertEqual(meteo.get_alerts(), [])
             self.assertEqual(meteo.suggest_areas("wal"), [])
+
+    @requests_mock.mock()
+    def test_green_and_expired_on_request(self, m):
+        """include_green=True keeps green alerts, ranked below any other;
+        expired_max_age sets how long expired ones are kept, None for all"""
+        m.get(FEED + "spain", json={"warnings": [
+            warning("Green fog", "1; green; Minor", identifier="green"),
+            warning("Wind", identifier="no level", parameter=[]),
+            warning("Old fog", identifier="old", expires="2026-10-20T12:00:00+00:00"),
+        ]})
+        with clock("2026-10-25T11:00:00"):
+            meteo = Meteoalert("Spain", "Wales", include_green=True)
+            self.assertEqual([a["identifier"] for a in meteo.get_alerts()], ["no level", "green"])
+            self.assertEqual(meteo.get_alert()["identifier"], "no level")
+
+            meteo = Meteoalert("Spain", "Wales", expired_max_age=None)
+            self.assertEqual([a["identifier"] for a in meteo.get_alerts()], ["no level", "old"])
+            self.assertEqual(meteo.get_alerts(include_expired=False)[0]["identifier"],
+                             "no level")
+            self.assertEqual(len(meteo.get_alerts(include_expired=False)), 1)
+
+            meteo = Meteoalert("Spain", "Wales", expired_max_age=timedelta(days=4))
+            self.assertEqual(len(meteo.get_alerts()), 1)
+            meteo = Meteoalert("Spain", "Wales", expired_max_age=timedelta(days=5),
+                               include_green=True)
+            self.assertEqual([a["identifier"] for a in meteo.get_alerts()],
+                             ["no level", "green", "old"])
+            self.assertEqual(meteo.suggest_areas("wal"), ["Wales"])
 
     @requests_mock.mock()
     def test_odd_warnings_skipped(self, m):

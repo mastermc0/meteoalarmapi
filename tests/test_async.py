@@ -166,6 +166,16 @@ class TestAsyncMeteoalert(FixtureMixin, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await meteo.async_get_alerts(), [])
             self.assertEqual(await meteo.async_suggest_areas("Highlands"), [])
 
+    async def test_green_and_expired_on_request(self):
+        self.use_feed("united-kingdom", "uk_multiple_sample")
+        with clock("2026-10-30T12:00:00"):
+            meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar")
+            self.assertEqual(await meteo.async_get_alerts(), [])
+            meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar",
+                               expired_max_age=None, include_green=True)
+            self.assertEqual(len(await meteo.async_get_alerts()), 3)
+            self.assertEqual((meteo.include_green, meteo.expired_max_age), (True, None))
+
     async def test_cap_message_fields(self):
         self.use_feed("united-kingdom", "uk_multiple_sample")
         with clock("2026-10-24T12:00:00"):
