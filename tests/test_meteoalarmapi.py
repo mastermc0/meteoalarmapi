@@ -65,6 +65,13 @@ def read(file_name):
         return xml_file.read()
 
 
+def setUpModule():
+    # No waiting before the retry after a 5xx; test_server_error_retried checks the delay
+    patcher = mock.patch("meteoalarmapi.meteoalert.RETRY_DELAY", 0)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class TestMeteoalert(unittest.TestCase):
 
     @requests_mock.mock()
@@ -78,7 +85,11 @@ class TestMeteoalert(unittest.TestCase):
         self.assertEqual(type(data), dict)
         self.assertGreater(len(data), 0)
 
-    def test_wrong_country_name(self):
+    @requests_mock.mock()
+    def test_wrong_country_name(self, m):
+        # MeteoAlarm answers an unknown country with a 404. Mocked, so the
+        # tests don't depend on MeteoAlarm being up.
+        m.get("/feeds/meteoalarm-legacy-atom-wrong_country_name", status_code=404)
         meteo = Meteoalert("wrong_country_name", "some_city", "some-lang")
         self.assertRaises(WrongCountry, meteo.get_alert)
 
@@ -242,6 +253,8 @@ class TestMeteoalert(unittest.TestCase):
             m.get(requests_mock.ANY, status_code=500, text="simulated server error")
             meteo = Meteoalert("wrong_country_name", "some_city", "some-lang")
             self.assertRaises(ServerError, meteo.get_alert)
+            # Tried twice: the first 500 is retried once
+            self.assertEqual(m.call_count, 2)
 
     @requests_mock.mock()
     def test_most_severe_alert(self, m):
@@ -341,6 +354,25 @@ class TestMeteoalert(unittest.TestCase):
         self.assertRaises(ServerError, meteo.get_alerts)
 
     @requests_mock.mock()
+    def test_server_error_retried(self, m):
+        """MeteoAlarm returns brief, random 500s: a 5xx from the feed or a CAP
+        document is retried once, RETRY_DELAY seconds later"""
+        self._register_multiple(m)
+        m.get("/feeds/meteoalarm-legacy-atom-united-kingdom",
+              [{"status_code": 500, "text": "Internal Server Error"},
+               {"text": read("uk_multiple_sample.xml")}])
+        m.get("/api/v1/warnings/feeds-united-kingdom/" + MULTIPLE[1][0],
+              [{"status_code": 503}, {"text": read("uk_multiple_detail_amber_wind.xml")}])
+        meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
+        with clock("2026-10-24T12:00:00"), \
+                mock.patch("meteoalarmapi.meteoalert.RETRY_DELAY", 2), \
+                mock.patch("meteoalarmapi.meteoalert.time.sleep") as sleep:
+            self.assertEqual(meteo.get_alert()["event"], "Amber wind warning")
+        self.assertEqual(sleep.call_args_list, [mock.call(2), mock.call(2)])
+        # the feed twice, then the 3 CAP documents and the retried one
+        self.assertEqual(m.call_count, 6)
+
+    @requests_mock.mock()
     def test_unexpected_feed(self, m):
         """A 200 that isn't a feed, such as a maintenance page or a cut-off
         download, raises UnexpectedError, not a parser's own exception"""
@@ -383,6 +415,8 @@ class TestMeteoalert(unittest.TestCase):
         m.get("/feeds/meteoalarm-legacy-atom-atlantis", status_code=404)
         with self.assertRaisesRegex(WrongCountry, "'atlantis'.*temporarily unavailable"):
             Meteoalert("Atlantis", "Somewhere").get_alert()
+        # Only a 5xx is retried
+        self.assertEqual(m.call_count, 1)
 
     @requests_mock.mock()
     def test_cap_message_fields(self, m):
@@ -677,7 +711,8 @@ class TestMeteoalert(unittest.TestCase):
         pinned = m.get(f"{GEOCODES_FILES}{ref}/{name}", text=read("geocodes_sample.json"))
 
         # a first setup falls back to the pinned version
-        geocodes = update_geocodes(*BELFAST)
+        with clock("2026-11-01T12:00:00"):
+            geocodes = update_geocodes(*BELFAST)
         self.assertEqual(geocodes["codes"], ["UK108"])
         self.assertEqual(pinned.call_count, 1)
 

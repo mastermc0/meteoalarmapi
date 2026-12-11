@@ -114,6 +114,7 @@ The alerts' CAP documents are fetched concurrently, and reading the geocodes fil
 - Points and EMMA_ID codes also match feeds that give areas as NUTS or FIPS codes, such as France's, Belgium's and Romania's, using the EMMA_ID in each entry's link (0.8.0).
 - `awareness_level`, `awareness_type` and the other CAP parameters are now included for feeds with a single language, such as the UK's. Before, they were silently dropped.
 - An alert listed several times in the feed (once per language or area) is returned and fetched only once.
+- A 5xx from MeteoAlarm is retried once, 2 seconds later, since its servers return brief, random 500s (0.10.0).
 - Each alert includes the CAP `identifier`, `message_type`, `references` and `sent`.
 - Python 3.10 or newer is required.
 

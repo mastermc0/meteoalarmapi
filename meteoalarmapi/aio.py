@@ -35,7 +35,16 @@ def _timeout():
 
 
 async def _request(session, url):
-    """(status code, body), with the body read only for a 200"""
+    """(status code, body), with the body read only for a 200. Retried once
+    after RETRY_DELAY when the server returns a 5xx, like Meteoalert."""
+    for retry in (False, True):
+        status, body = await _request_once(session, url)
+        if status < 500 or retry:
+            return status, body
+        await asyncio.sleep(_core.RETRY_DELAY)
+
+
+async def _request_once(session, url):
     try:
         async with session.get(url, timeout=_timeout()) as response:
             body = await response.read() if response.status == 200 else None

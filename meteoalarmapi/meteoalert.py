@@ -9,6 +9,7 @@ client here (Meteoalert) and the aiohttp one in aio.py (AsyncMeteoalert).
 
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from xml.parsers.expat import ExpatError
 
@@ -31,6 +32,9 @@ class UnexpectedError(Exception):
 # CAP severities, least to most severe
 SEVERITIES = ["Unknown", "Minor", "Moderate", "Severe", "Extreme"]
 TIMEOUT = 10
+# Seconds to wait before the one retry after a 5xx: MeteoAlarm's servers
+# return brief, random 500s that usually pass within seconds
+RETRY_DELAY = 2
 # A feed entry's link to its area: https://meteoalarm.org?geocode=EMMA_ID:FR035
 LINK_EMMA_ID = re.compile(r"[?&]geocode=EMMA_ID:(\w+)")
 
@@ -135,12 +139,22 @@ def _parse_xml(text, root):
     return document[root]
 
 
+def _request(url):
+    """requests.get(url), retried once after RETRY_DELAY when the server
+    returns a 5xx. Other errors raise UnexpectedError."""
+    for retry in (False, True):
+        try:
+            response = requests.get(url, timeout=TIMEOUT)
+        except Exception as err:
+            raise UnexpectedError(str(err)) from err
+        if response.status_code < 500 or retry:
+            return response
+        time.sleep(RETRY_DELAY)
+
+
 def _get(url):
     """The response for url, raising ServerError/UnexpectedError unless it's a 200"""
-    try:
-        response = requests.get(url, timeout=TIMEOUT)
-    except Exception as err:
-        raise UnexpectedError(str(err)) from err
+    response = _request(url)
     _check_status(response.status_code)
     return response
 
@@ -549,10 +563,7 @@ class Meteoalert(_MeteoalertBase):
 
     def _fetch(self, url, missing_ok=False):
         """The response text, or None for a 404/410 when missing_ok"""
-        try:
-            response = requests.get(url, timeout=TIMEOUT)
-        except Exception as err:
-            raise UnexpectedError(str(err)) from err
+        response = _request(url)
         if self._is_missing(response.status_code, missing_ok):
             return None
         return _decode(response.content, url)

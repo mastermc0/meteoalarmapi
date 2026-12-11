@@ -63,6 +63,13 @@ def mock_http():
     return patches, aioresponses()
 
 
+def setUpModule():
+    # No waiting before the retry after a 5xx; test_server_error_retried checks the delay
+    patcher = mock.patch("meteoalarmapi.meteoalert.RETRY_DELAY", 0)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def calls(m, url):
     """How many GET requests were made for url"""
     return len(m.requests.get(("GET", URL(url)), []))
@@ -214,11 +221,30 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
         self.respond(FEED + "atlantis", status=404)
         with self.assertRaisesRegex(WrongCountry, "'atlantis'.*temporarily unavailable"):
             await self.meteo("Atlantis", "Somewhere").async_get_alert()
+        # Only a 5xx is retried
+        self.assertEqual(calls(self.m, FEED + "atlantis"), 1)
 
     async def test_server_error(self):
         self.respond(FEED + "poland", status=500, body="simulated server error")
         with self.assertRaises(ServerError):
             await self.meteo("Poland", "Krakow").async_get_alert()
+        # Tried twice: the first 500 is retried once
+        self.assertEqual(calls(self.m, FEED + "poland"), 2)
+
+    async def test_server_error_retried(self):
+        """A 5xx from the feed or a CAP document is retried once, RETRY_DELAY
+        seconds later, as with Meteoalert"""
+        self.respond(FEED + "united-kingdom", status=500, body="Internal Server Error",
+                     repeat=False)
+        self.respond(WARNINGS + "united-kingdom/" + MULTIPLE[1][0], status=503, repeat=False)
+        self.register_multiple()
+        meteo = self.meteo("United-Kingdom", "Highlands & Eilean Siar")
+        with clock("2026-10-24T12:00:00"), \
+                mock.patch("meteoalarmapi.meteoalert.RETRY_DELAY", 2), \
+                mock.patch("meteoalarmapi.aio.asyncio.sleep") as sleep:
+            self.assertEqual((await meteo.async_get_alert())["event"], "Amber wind warning")
+        self.assertEqual(sleep.await_args_list, [mock.call(2), mock.call(2)])
+        self.assertEqual(calls(self.m, FEED + "united-kingdom"), 2)
 
     async def test_server_not_reachable(self):
         # aioresponses refuses the connection for a URL it doesn't know
@@ -357,7 +383,8 @@ class TestAsyncMeteoalert(unittest.IsolatedAsyncioTestCase):
         self.respond(f"{GEOCODES_FILES}{ref}/{name}", body=read("geocodes_sample.json"))
 
         # a first setup falls back to the pinned version
-        geocodes = await async_update_geocodes(self.session, *BELFAST)
+        with clock("2026-11-01T12:00:00"):
+            geocodes = await async_update_geocodes(self.session, *BELFAST)
         self.assertEqual(geocodes["codes"], ["UK108"])
 
         # a later check raises, so the caller keeps what it has
