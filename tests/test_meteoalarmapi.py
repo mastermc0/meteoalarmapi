@@ -1,16 +1,20 @@
+import copy
+import json
 import os
-import re
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import requests_mock
-import xmltodict
 
 from meteoalarmapi import Meteoalert, ServerError, UnexpectedError, WrongCountry
+from meteoalarmapi import meteoalert as core
 from meteoalarmapi.meteoalert import (
+    ALIASES_FALLBACK,
     GEOCODES_FALLBACK,
     GEOCODES_LISTING,
+    get_aliases,
+    parse_aliases,
     parse_polygon,
     point_in_geometry,
     point_in_polygon,
@@ -18,16 +22,30 @@ from meteoalarmapi.meteoalert import (
     update_geocodes,
 )
 
-# uk_multiple_sample.xml (Highlands & Eilean Siar, 24 Oct 2026) lists, in feed order:
-MULTIPLE = (
-    ("43e42eb0-196b-4fe7-b26e-1e3490954cc9", "yellow_rain"),
-    ("ebbdecd5-fa00-40ec-9fa2-a4a5ea13b424", "amber_wind"),
-    ("b0e83ff1-0a4b-4f2e-947a-c20b1432417c", "yellow_wind"),
-)
-# norway_sample.xml (26 Oct 2026) has no provinces, only area polygons: high
-# water in Rogaland and Hordaland, and a flood with two entries (two areas).
-# Detail files are named by the CAP document's id prefix.
-NORWAY = ("ef68e1fd", "7be0d389", "15082db6")
+# The JSON feeds (*_sample.json) were converted from legacy Atom feeds and
+# the CAP documents they linked to, saved on the dates in FIXTURE_TIMES: each
+# alert is its CAP document with the areas of the Atom entries that linked to
+# it. Their NUTS3 and FIPS codes stay as the JSON API gives them, and
+# aliases_sample.csv maps them to the EMMA_IDs the Atom links named.
+FEED = "https://feeds.meteoalarm.org/api/v1/warnings/feeds-"
+# A time when each fixture's warnings were current, as they're left out 48
+# hours after they expire
+FIXTURE_TIMES = {
+    "uk_sample": "2022-12-07T12:00:00",
+    "ireland_sample": "2022-12-08T06:00:00",
+    "france_sample": "2022-12-07T12:00:00",
+    "norway_sample": "2026-10-26T06:00:00",
+    "uk_multiple_sample": "2026-10-24T12:00:00",
+    "uk_ice_sample": "2026-11-15T20:00:00",
+}
+# uk_multiple_sample.json (Highlands & Eilean Siar, 24 Oct 2026) lists, in feed order:
+MULTIPLE = {
+    "yellow_rain": "2.49.0.0.826.0.GB_261024083936_25f1a2cf.v1.0.R",
+    "amber_wind": "2.49.0.0.826.0.GB_261024074259_34b39a5a.v2.0.W",
+    "yellow_wind": "2.49.0.0.826.0.GB_261024074242_6bbbf7de.v3.0.W",
+}
+# norway_sample.json (26 Oct 2026) has no provinces, only area polygons: high
+# water in Rogaland and Hordaland, and a flood with two areas.
 # geocodes_sample.json is a made-up excerpt of MeteoAlarm's geocodes file in
 # the same format: boxes for Northern Ireland (UK108), Wales (UK117, with a
 # hole and Anglesey as a second polygon), Haute Savoie (FR718), a Lithuanian
@@ -37,10 +55,14 @@ BELFAST = (54.597, -5.930)
 UK_CODES = ["UK101", "UK102", "UK103", "UK104", "UK105", "UK107", "UK108", "UK109",
             "UK110", "UK111", "UK112", "UK113", "UK114", "UK115", "UK117"]
 GEOCODES_FILES = "https://gitlab.com/meteoalarm-pm-group/documents/-/raw/"
+ALIASES = "MeteoAlarm_Geocodes-Aliases_2026_11_13.csv"
+ALIASES_URL = GEOCODES_FILES + "master/" + ALIASES
 LISTING = [{"path": "MeteoAlarm_CAP_Profile_v2.0.pdf"},
+           {"path": ALIASES},
            {"path": "MeteoAlarm_Geocodes_2026_02_20.json"},
            {"path": "MeteoAlarm_Geocodes_2026_07_31.json"},
            {"path": "README.md"}]
+FRANCE = ["FR029", "FR032", "FR033", "FR034", "FR035", "FR036"]
 
 
 def utc(text):
@@ -51,18 +73,43 @@ def clock(text):
     return mock.patch("meteoalarmapi.meteoalert._utcnow", return_value=utc(text))
 
 
-def cap_ids(m):
-    """The first 8 characters of each CAP document the mock was asked for"""
-    return [r.url.rsplit("/", 1)[-1][:8] for r in m.request_history if "/api/v1/warnings/" in r.url]
-
-
 def file_path(file_name):
     return os.path.join(os.path.dirname(__file__), file_name)
 
 
 def read(file_name):
-    with open(file_path(file_name), encoding="utf-8") as xml_file:
-        return xml_file.read()
+    with open(file_path(file_name), encoding="utf-8") as fixture:
+        return fixture.read()
+
+
+def feed(fixture):
+    return json.loads(read(fixture + ".json"))
+
+
+def identifiers(alerts):
+    return sorted(alert["identifier"] for alert in alerts)
+
+
+def fixture_identifiers(fixture, *uuids):
+    """The identifiers of a fixture's alerts, by the start of their uuid"""
+    return sorted(w["alert"]["identifier"] for w in feed(fixture)["warnings"]
+                  if w["uuid"].startswith(uuids))
+
+
+def entries(fixture):
+    """Every area of a fixture's alerts, as the matching methods take them"""
+    return [entry for w in feed(fixture)["warnings"]
+            for entry in Meteoalert._entries(w["alert"])]
+
+
+def warning(event="Wind warning", level="2; yellow; Moderate", area="Wales",
+            expires="2026-10-25T12:00:00+00:00", identifier="test-1", **info):
+    """A JSON feed warning with one info, for tests that build their own feed"""
+    return {"alert": {
+        "identifier": identifier, "msgType": "Alert", "sent": "2026-10-24T08:00:00+00:00",
+        "info": [{"language": "en-GB", "event": event, "expires": expires,
+                  "parameter": [{"valueName": "awareness_level", "value": level}],
+                  "area": [{"areaDesc": area}], **info}]}}
 
 
 def setUpModule():
@@ -72,52 +119,79 @@ def setUpModule():
     unittest.addModuleCleanup(patcher.stop)
 
 
-class TestMeteoalert(unittest.TestCase):
+class FixtureMixin:
+    """Registering a fixture's feed sets the clock to when it was current"""
+
+    def setUp(self):
+        # Each test downloads the aliases afresh
+        core._aliases.clear()
+        self.addCleanup(core._aliases.clear)
+
+    def set_clock(self, text):
+        patcher = clock(text)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class TestMeteoalert(FixtureMixin, unittest.TestCase):
+
+    def use_feed(self, m, country, fixture):
+        m.get(FEED + country, text=read(fixture + ".json"))
+        self.set_clock(FIXTURE_TIMES[fixture])
+
+    def use_aliases(self, m):
+        m.get(GEOCODES_LISTING, json=LISTING)
+        return m.get(ALIASES_URL, text=read("aliases_sample.csv"))
 
     @requests_mock.mock()
     def test_get_alert(self, m):
-        m.get("/feeds/meteoalarm-legacy-atom-united-kingdom", text=read("uk_sample.xml"))
-        # every matching alert is fetched to rank them
-        m.get(re.compile("/api/v1/warnings/feeds-united-kingdom/"),
-              text=read("uk_nothern_ireland_sample_detail.xml"))
-
+        self.use_feed(m, "united-kingdom", "uk_sample")
         data = Meteoalert("United-Kingdom", "Northern Ireland").get_alert()
         self.assertEqual(type(data), dict)
-        self.assertGreater(len(data), 0)
+        self.assertEqual(data["event"], "Yellow ice warning")
+        # one request for the whole feed
+        self.assertEqual(m.call_count, 1)
 
     @requests_mock.mock()
     def test_wrong_country_name(self, m):
         # MeteoAlarm answers an unknown country with a 404. Mocked, so the
         # tests don't depend on MeteoAlarm being up.
-        m.get("/feeds/meteoalarm-legacy-atom-wrong_country_name", status_code=404)
+        m.get(FEED + "wrong_country_name", status_code=404)
         meteo = Meteoalert("wrong_country_name", "some_city", "some-lang")
         self.assertRaises(WrongCountry, meteo.get_alert)
 
     @requests_mock.mock()
     def test_retrieve_alert_by_code(self, m):
-        m.get("/feeds/meteoalarm-legacy-atom-ireland", text=read("ireland_sample.xml"))
-        m.get(re.compile("/api/v1/warnings/feeds-ireland/"), text=read("ireland_sample_detail.xml"))
-
-        data = Meteoalert("Ireland", "EI25").get_alert()
-        self.assertGreater(len(data), 0)
-
+        self.use_feed(m, "ireland", "ireland_sample")
+        # the feed's own FIPS code
+        self.assertGreater(len(Meteoalert("Ireland", "EI25").get_alert()), 0)
         self.assertEqual(Meteoalert("Ireland", "FAKE").get_alert(), {})
+        # neither looks like an EMMA_ID, so the aliases weren't needed
+        self.assertEqual(m.call_count, 2)
+
+        # Cork's EMMA_ID, IE007, is an alias of its FIPS code EI04
+        self.use_aliases(m)
+        self.assertEqual(len(Meteoalert("Ireland", "IE007").get_alerts()), 6)
 
     @requests_mock.mock()
     def test_lookup_by_code_and_area_name(self, m):
-        m.get("/feeds/meteoalarm-legacy-atom-france", text=read("france_sample.xml"))
-        m.get(re.compile("/api/v1/warnings/feeds-france/"), text=read("france_sample_detail.xml"))
+        self.use_feed(m, "france", "france_sample")
+        aliases = self.use_aliases(m)
 
         self.assertGreater(len(Meteoalert("France", "Haute Savoie").get_alert()), 0)
+        # a name doesn't need the aliases
+        self.assertEqual(aliases.call_count, 0)
         # the French localised version
         data = Meteoalert("France", "Haute Savoie", "fr-FR").get_alert()
         self.assertEqual(data["language"], "fr-FR")
-        # by area code: the feed's NUTS3 code, or the EMMA_ID in the entry's
-        # link (Hautes Alpes is both), ignoring case
+        # by area code: the feed's NUTS3 code, or the EMMA_ID it's an alias of
+        # (Hautes Alpes is both), ignoring case
         for code in ("FR822", "FR033", "fr033", " fr822 "):
             data = Meteoalert("France", code, "fr-FR").get_alerts()
             self.assertEqual(len(data), 2, code)
         self.assertEqual(Meteoalert("France", "FAKE").get_alert(), {})
+        # downloaded once and kept
+        self.assertEqual(aliases.call_count, 1)
 
     def test_province_matches_whole_area(self):
         """A province matches a whole area in areaDesc, not part of another
@@ -159,20 +233,100 @@ class TestMeteoalert(unittest.TestCase):
             self.assertFalse(matches(province, area_desc), (province, area_desc))
 
     def test_province_not_part_of_another(self):
-        """france_sample.xml warns both Savoie and Haute Savoie"""
-        entries = xmltodict.parse(read("france_sample.xml"))["feed"]["entry"]
+        """france_sample.json warns both Savoie and Haute Savoie"""
+        areas = entries("france_sample")
 
-        def areas(province):
+        def matching(province):
             meteo = Meteoalert("France", province)
-            return {entry["cap:areaDesc"] for entry in entries
+            return {entry["cap:areaDesc"] for entry in areas
                     if meteo.is_location_match(entry, province)}
 
-        self.assertEqual(areas("Savoie"), {"Savoie"})
-        self.assertEqual(areas("Haute Savoie"), {"Haute Savoie"})
+        self.assertEqual(matching("Savoie"), {"Savoie"})
+        self.assertEqual(matching("Haute Savoie"), {"Haute Savoie"})
+
+    @requests_mock.mock()
+    def test_names_in_any_language(self, m):
+        """The JSON feed names each area in every language of the alert"""
+        alert = warning(area="Flushing")
+        dutch = copy.deepcopy(alert["alert"]["info"][0])
+        dutch.update(language="nl-NL", event="Windwaarschuwing", area=[{"areaDesc": "Vlissingen"}])
+        alert["alert"]["info"].append(dutch)
+        m.get(FEED + "netherlands", json={"warnings": [alert]})
+        self.set_clock("2026-10-24T12:00:00")
+
+        for province, language, event in (("Flushing", "en-GB", "Wind warning"),
+                                          ("vlissingen", "en-GB", "Wind warning"),
+                                          ("Vlissingen", "nl-NL", "Windwaarschuwing")):
+            data = Meteoalert("Netherlands", province, language).get_alert()
+            self.assertEqual(data["event"], event, province)
+        self.assertEqual(Meteoalert("Netherlands", "x").suggest_areas("ING"),
+                         ["Flushing", "Vlissingen"])
+
+    @requests_mock.mock()
+    def test_green_and_long_expired_left_out(self, m):
+        """The JSON feed keeps green warnings (level 1: no warning) and about
+        five days of expired ones. The legacy Atom feed listed no green ones
+        and expired ones for 24 to 48 hours."""
+        m.get(FEED + "spain", json={"warnings": [
+            warning("Green fog", "1; green; Minor", identifier="green"),
+            warning("Yellow fog", "2; yellow; Moderate", identifier="yellow"),
+            warning("Old fog", "2; yellow; Moderate", identifier="old",
+                    expires="2026-10-23T11:59:59+00:00"),
+            warning("Wind", identifier="no level", parameter=[]),
+            # repeated in the feed
+            warning("Yellow fog", "2; yellow; Moderate", identifier="yellow"),
+        ]})
+        meteo = Meteoalert("Spain", "Wales")
+        with clock("2026-10-25T11:00:00"):
+            self.assertEqual([a["identifier"] for a in meteo.get_alerts()],
+                             ["yellow", "no level", "old"])
+            self.assertEqual(meteo.suggest_areas("wal"), ["Wales"])
+        with clock("2026-10-27T11:59:59"):
+            self.assertEqual(len(meteo.get_alerts()), 2)
+        with clock("2026-10-27T12:00:00"):
+            self.assertEqual(meteo.get_alerts(), [])
+            self.assertEqual(meteo.suggest_areas("wal"), [])
+
+    @requests_mock.mock()
+    def test_green_and_expired_on_request(self, m):
+        """include_green=True keeps green alerts, ranked below any other;
+        expired_max_age sets how long expired ones are kept, None for all"""
+        m.get(FEED + "spain", json={"warnings": [
+            warning("Green fog", "1; green; Minor", identifier="green"),
+            warning("Wind", identifier="no level", parameter=[]),
+            warning("Old fog", identifier="old", expires="2026-10-20T12:00:00+00:00"),
+        ]})
+        with clock("2026-10-25T11:00:00"):
+            meteo = Meteoalert("Spain", "Wales", include_green=True)
+            self.assertEqual([a["identifier"] for a in meteo.get_alerts()], ["no level", "green"])
+            self.assertEqual(meteo.get_alert()["identifier"], "no level")
+
+            meteo = Meteoalert("Spain", "Wales", expired_max_age=None)
+            self.assertEqual([a["identifier"] for a in meteo.get_alerts()], ["no level", "old"])
+            self.assertEqual(meteo.get_alerts(include_expired=False)[0]["identifier"],
+                             "no level")
+            self.assertEqual(len(meteo.get_alerts(include_expired=False)), 1)
+
+            meteo = Meteoalert("Spain", "Wales", expired_max_age=timedelta(days=4))
+            self.assertEqual(len(meteo.get_alerts()), 1)
+            meteo = Meteoalert("Spain", "Wales", expired_max_age=timedelta(days=5),
+                               include_green=True)
+            self.assertEqual([a["identifier"] for a in meteo.get_alerts()],
+                             ["no level", "green", "old"])
+            self.assertEqual(meteo.suggest_areas("wal"), ["Wales"])
+
+    @requests_mock.mock()
+    def test_odd_warnings_skipped(self, m):
+        m.get(FEED + "spain", json={"warnings": [
+            None, {"uuid": "x"}, {"alert": "text"}, {"alert": {"identifier": "no info"}},
+            {"alert": {"info": [None, "text"]}}, warning(identifier="ok")]})
+        with clock("2026-10-25T12:00:00"):
+            self.assertEqual([a["identifier"] for a in Meteoalert("Spain", "Wales").get_alerts()],
+                             ["ok"])
 
     @requests_mock.mock()
     def test_suggest_areas(self, m):
-        self._register_norway(m)
+        self.use_feed(m, "norway", "norway_sample")
         meteo = Meteoalert("Norway", "Rogaland")
         # by default for the province, which matches nothing as part of a name
         self.assertEqual(meteo.suggest_areas(), ["Coast and fjords in Rogaland"])
@@ -185,17 +339,18 @@ class TestMeteoalert(unittest.TestCase):
     def test_partial_name(self, m):
         """A partial name matches nothing, but partial_areas lists the areas
         containing it, and partial=True matches them too"""
-        self._register_norway(m)
+        self.use_feed(m, "norway", "norway_sample")
         meteo = Meteoalert("Norway", "Rogaland")
         self.assertEqual(meteo.get_alerts(), [])
         self.assertFalse(meteo.province_matched)
         self.assertEqual(meteo.partial_areas, ["Coast and fjords in Rogaland"])
 
         meteo = Meteoalert("Norway", "rogaland", partial=True)
-        self.assertEqual([a["event"] for a in meteo.get_alerts()], ["High water level"])
+        alerts = meteo.get_alerts()
+        self.assertEqual([a["event"] for a in alerts], ["High water level"])
+        self.assertEqual(identifiers(alerts), fixture_identifiers("norway_sample", "ef68e1fd"))
         self.assertFalse(meteo.province_matched)
         self.assertEqual(meteo.partial_areas, ["Coast and fjords in Rogaland"])
-        self.assertEqual(cap_ids(m)[-1:], ["ef68e1fd"])
 
         meteo = Meteoalert("Norway", "Coast and fjords", partial=True)
         self.assertEqual(len(meteo.get_alerts()), 2)
@@ -206,14 +361,13 @@ class TestMeteoalert(unittest.TestCase):
     def test_whole_name_not_partial(self, m):
         """A whole name is matched and not listed in partial_areas; an area
         containing it still is"""
-        self._register_norway(m)
+        self.use_feed(m, "norway", "norway_sample")
         meteo = Meteoalert("Norway", " Coast and fjords in Rogaland ", partial=True)
         self.assertEqual(len(meteo.get_alerts()), 1)
         self.assertTrue(meteo.province_matched)
         self.assertEqual(meteo.partial_areas, [])
 
-        m.get("/feeds/meteoalarm-legacy-atom-france", text=read("france_sample.xml"))
-        m.get(re.compile("/api/v1/warnings/feeds-france/"), text=read("france_sample_detail.xml"))
+        self.use_feed(m, "france", "france_sample")
         meteo = Meteoalert("France", "Savoie")
         meteo.get_alerts()
         self.assertTrue(meteo.province_matched)
@@ -222,7 +376,7 @@ class TestMeteoalert(unittest.TestCase):
     @requests_mock.mock()
     def test_partial_without_province(self, m):
         """With only a point, there's no name to match part of"""
-        self._register_norway(m)
+        self.use_feed(m, "norway", "norway_sample")
         meteo = Meteoalert("Norway", latitude=58.970, longitude=5.733, partial=True)
         self.assertEqual([a["event"] for a in meteo.get_alerts()], ["High water level"])
         self.assertFalse(meteo.province_matched)
@@ -232,16 +386,28 @@ class TestMeteoalert(unittest.TestCase):
     def test_suggested_areas_match(self, m):
         """Each suggestion is a whole area, so it matches as the province, even
         in the UK's lists with commas inside names"""
-        self._register_multiple(m)
-        feed = read("uk_multiple_sample.xml")
-        entries = xmltodict.parse(feed)["feed"]["entry"]
+        self.use_feed(m, "united-kingdom", "uk_multiple_sample")
+        areas = entries("uk_multiple_sample")
         suggestions = Meteoalert("United-Kingdom", "x").suggest_areas("s")
         self.assertIn("Tayside & Fife", suggestions)
         self.assertIn("Highlands & Eilean Siar", suggestions)
         self.assertEqual(len(suggestions), len({s.casefold() for s in suggestions}))
         for area in suggestions:
             meteo = Meteoalert("United-Kingdom", area)
-            self.assertTrue(any(meteo.is_location_match(e, area) for e in entries), area)
+            self.assertTrue(any(meteo.is_location_match(e, area) for e in areas), area)
+
+    @requests_mock.mock()
+    def test_timeouts(self, m):
+        """Every request has a timeout for connecting and each read; reading
+        the feed may take a minute to start (Germany's)"""
+        self.use_feed(m, "france", "france_sample")
+        self.use_aliases(m)
+        Meteoalert("France", "FR035").get_alerts()
+        self.assertEqual({r.url: r.timeout for r in m.request_history}, {
+            FEED + "france": (10, 60),
+            GEOCODES_LISTING: (10, 10),
+            ALIASES_URL: (10, 10),
+        })
 
     def test_server_not_reachable(self):
         meteo = Meteoalert("poland", "krakow", "en-US")
@@ -258,7 +424,7 @@ class TestMeteoalert(unittest.TestCase):
 
     @requests_mock.mock()
     def test_most_severe_alert(self, m):
-        self._register_multiple(m)
+        self.use_feed(m, "united-kingdom", "uk_multiple_sample")
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
 
         with clock("2026-10-24T12:00:00"):
@@ -268,13 +434,13 @@ class TestMeteoalert(unittest.TestCase):
 
     @requests_mock.mock()
     def test_get_alerts_order(self, m):
-        self._register_multiple(m)
+        self.use_feed(m, "united-kingdom", "uk_multiple_sample")
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
 
         with clock("2026-10-24T12:00:00"):
             events = [a["event"] for a in meteo.get_alerts()]
-        # the two yellows rank equally, so keep feed order
-        self.assertEqual(events, ["Amber wind warning", "Yellow rain warning", "Yellow wind warning"])
+        # of the two equal yellows, the wind has started and the rain hasn't
+        self.assertEqual(events, ["Amber wind warning", "Yellow wind warning", "Yellow rain warning"])
 
         with clock("2026-10-25T16:00:00"):
             events = [a["event"] for a in meteo.get_alerts()]
@@ -283,13 +449,13 @@ class TestMeteoalert(unittest.TestCase):
 
     @requests_mock.mock()
     def test_get_alerts_without_expired(self, m):
-        self._register_multiple(m)
+        self.use_feed(m, "united-kingdom", "uk_multiple_sample")
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
 
         with clock("2026-10-24T12:00:00"):
             events = [a["event"] for a in meteo.get_alerts(include_expired=False)]
         # future alerts are kept: rain and amber wind only start at 20:00
-        self.assertEqual(events, ["Amber wind warning", "Yellow rain warning", "Yellow wind warning"])
+        self.assertEqual(events, ["Amber wind warning", "Yellow wind warning", "Yellow rain warning"])
 
         with clock("2026-10-25T16:00:00"):
             events = [a["event"] for a in meteo.get_alerts(include_expired=False)]
@@ -300,17 +466,44 @@ class TestMeteoalert(unittest.TestCase):
             self.assertEqual(meteo.get_alerts(include_expired=False), [])
             # by default expired alerts are still returned
             self.assertEqual(len(meteo.get_alerts()), 3)
+        # until 48 hours after they expire: yellow rain at 15:00 on the 27th
+        with clock("2026-10-27T16:00:00"):
+            self.assertEqual(len(meteo.get_alerts()), 2)
 
     @requests_mock.mock()
     def test_single_language_parameters(self, m):
-        """UK CAP documents have one <info>; its parameters used to be dropped"""
-        self._register_multiple(m)
+        """UK alerts have one info; its parameters used to be dropped. A field
+        CAP allows several of, given as a list of one, reads as text."""
+        self.use_feed(m, "united-kingdom", "uk_multiple_sample")
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
 
         with clock("2026-10-24T12:00:00"):
             data = meteo.get_alert()
         self.assertEqual(data["awareness_level"], "3; Orange; Severe")
         self.assertEqual(data["awareness_type"], "1; Wind")
+        self.assertEqual(data["category"], "Met")
+        self.assertNotIn("area", data)
+
+    @requests_mock.mock()
+    def test_equal_alerts_order(self, m):
+        """Equally severe alerts: started ones first, then the earliest onset,
+        whatever the feed's order and time zones"""
+        warnings = [
+            warning(identifier="tomorrow", onset="2026-10-25T00:00:00+02:00"),
+            warning(identifier="tonight", onset="2026-10-24T20:30:00+00:00"),
+            warning(identifier="also tonight", onset="2026-10-24T20:30:00+00:00"),
+            warning(identifier="started", onset="2026-10-24T11:00:00+00:00"),
+            warning(identifier="sent at 8"),
+            warning(identifier="amber", level="3; orange; Severe",
+                    onset="2026-10-25T06:00:00+00:00"),
+        ]
+        for feed_order in (warnings, warnings[::-1]):
+            m.get(FEED + "spain", json={"warnings": feed_order})
+            with clock("2026-10-24T12:00:00"):
+                alerts = Meteoalert("Spain", "Wales").get_alerts()
+            self.assertEqual([a["identifier"] for a in alerts],
+                             ["amber", "sent at 8", "started", "tonight", "also tonight",
+                              "tomorrow"])
 
     def test_expired_alert_not_preferred(self):
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
@@ -335,84 +528,52 @@ class TestMeteoalert(unittest.TestCase):
             self.assertFalse(Meteoalert.is_expired("not a date"))
 
     @requests_mock.mock()
-    def test_missing_cap_document_skipped(self, m):
-        """A warning withdrawn after the feed was read (home-assistant/core#177632)"""
-        self._register_multiple(m)
-        m.get("/api/v1/warnings/feeds-united-kingdom/" + MULTIPLE[1][0], status_code=404)
-        meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
-
-        with clock("2026-10-24T12:00:00"):
-            events = [a["event"] for a in meteo.get_alerts()]
-        self.assertEqual(events, ["Yellow rain warning", "Yellow wind warning"])
-
-    @requests_mock.mock()
-    def test_cap_document_server_error(self, m):
-        """Other failures fetching a warning still fail the update"""
-        self._register_multiple(m)
-        m.get("/api/v1/warnings/feeds-united-kingdom/" + MULTIPLE[1][0], status_code=503)
-        meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
-        self.assertRaises(ServerError, meteo.get_alerts)
-
-    @requests_mock.mock()
     def test_server_error_retried(self, m):
-        """MeteoAlarm returns brief, random 500s: a 5xx from the feed or a CAP
-        document is retried once, RETRY_DELAY seconds later"""
-        self._register_multiple(m)
-        m.get("/feeds/meteoalarm-legacy-atom-united-kingdom",
+        """MeteoAlarm returns brief, random 500s: a 5xx is retried once,
+        RETRY_DELAY seconds later"""
+        m.get(FEED + "united-kingdom",
               [{"status_code": 500, "text": "Internal Server Error"},
-               {"text": read("uk_multiple_sample.xml")}])
-        m.get("/api/v1/warnings/feeds-united-kingdom/" + MULTIPLE[1][0],
-              [{"status_code": 503}, {"text": read("uk_multiple_detail_amber_wind.xml")}])
+               {"text": read("uk_multiple_sample.json")}])
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
         with clock("2026-10-24T12:00:00"), \
                 mock.patch("meteoalarmapi.meteoalert.RETRY_DELAY", 2), \
                 mock.patch("meteoalarmapi.meteoalert.time.sleep") as sleep:
             self.assertEqual(meteo.get_alert()["event"], "Amber wind warning")
-        self.assertEqual(sleep.call_args_list, [mock.call(2), mock.call(2)])
-        # the feed twice, then the 3 CAP documents and the retried one
-        self.assertEqual(m.call_count, 6)
+        self.assertEqual(sleep.call_args_list, [mock.call(2)])
+        self.assertEqual(m.call_count, 2)
 
     @requests_mock.mock()
     def test_unexpected_feed(self, m):
         """A 200 that isn't a feed, such as a maintenance page or a cut-off
         download, raises UnexpectedError, not a parser's own exception"""
-        feed = "/feeds/meteoalarm-legacy-atom-united-kingdom"
+        url = FEED + "united-kingdom"
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
         cases = {
-            "not XML": "<html><body>Back soon<br></body></html>",
-            "<html> instead of <feed>": "<html><body>Back soon</body></html>",
-            "not XML: no element found": "",
-            "not XML: ": read("uk_multiple_sample.xml")[:2000],
+            "not JSON": "<html><body>Back soon</body></html>",
+            "not JSON: Expecting value": "",
+            "not JSON: ": read("uk_multiple_sample.json")[:2000],
+            "no list of warnings": '{"error": "maintenance"}',
+            "no list of warnings ": "[]",
         }
         for message, text in cases.items():
-            m.get(feed, text=text)
-            with self.assertRaisesRegex(UnexpectedError, message):
+            m.get(url, text=text)
+            with self.assertRaisesRegex(UnexpectedError, message.strip()):
                 meteo.get_alerts()
-            with self.assertRaisesRegex(UnexpectedError, message):
+            with self.assertRaisesRegex(UnexpectedError, message.strip()):
                 meteo.suggest_areas()
 
-        m.get(feed, content=b"<feed>\xff\xfe</feed>")
+        m.get(url, content=b'{"warnings": ["\xff\xfe"]}')
         with self.assertRaisesRegex(UnexpectedError, "not UTF-8"):
             meteo.get_alerts()
 
         # a feed without warnings is still fine
-        m.get(feed, text='<feed xmlns="http://www.w3.org/2005/Atom"></feed>')
+        m.get(url, text='{"warnings": []}')
         self.assertEqual(meteo.get_alerts(), [])
         self.assertEqual(meteo.suggest_areas(), [])
 
     @requests_mock.mock()
-    def test_unexpected_cap_document(self, m):
-        self._register_multiple(m)
-        cap = "/api/v1/warnings/feeds-united-kingdom/" + MULTIPLE[1][0]
-        meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
-        m.get(cap, text="<alert><info>")
-        self.assertRaisesRegex(UnexpectedError, "not XML", meteo.get_alerts)
-        m.get(cap, text="<html><body>Back soon</body></html>")
-        self.assertRaisesRegex(UnexpectedError, "<html> instead of <alert>", meteo.get_alerts)
-
-    @requests_mock.mock()
     def test_feed_not_found(self, m):
-        m.get("/feeds/meteoalarm-legacy-atom-atlantis", status_code=404)
+        m.get(FEED + "atlantis", status_code=404)
         with self.assertRaisesRegex(WrongCountry, "'atlantis'.*temporarily unavailable"):
             Meteoalert("Atlantis", "Somewhere").get_alert()
         # Only a 5xx is retried
@@ -420,15 +581,15 @@ class TestMeteoalert(unittest.TestCase):
 
     @requests_mock.mock()
     def test_cap_message_fields(self, m):
-        """identifier, msgType, references and sent come from the CAP <alert>"""
-        self._register_multiple(m)
+        """identifier, msgType, references and sent come from the CAP alert"""
+        self.use_feed(m, "united-kingdom", "uk_multiple_sample")
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")
 
         with clock("2026-10-24T12:00:00"):
             alerts = {a["event"]: a for a in meteo.get_alerts()}
 
         amber = alerts["Amber wind warning"]
-        self.assertEqual(amber["identifier"], "2.49.0.0.826.0.GB_261024074259_34b39a5a.v2.0.W")
+        self.assertEqual(amber["identifier"], MULTIPLE["amber_wind"])
         self.assertEqual(amber["message_type"], "Update")
         self.assertEqual(amber["references"], "https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings,2.49.0.0.826.0.GB_261023090239_34b39a5a.v1.0.W,2026-10-23T09:02:39+00:00")
         self.assertEqual(amber["sent"], "2026-10-24T07:42:59+00:00")
@@ -438,11 +599,11 @@ class TestMeteoalert(unittest.TestCase):
         self.assertIsNone(rain["references"])
 
         # each alert can be told apart by its identifier
-        self.assertEqual(len({a["identifier"] for a in alerts.values()}), 3)
+        self.assertEqual(identifiers(alerts.values()), sorted(MULTIPLE.values()))
 
     @requests_mock.mock()
     def test_point_match(self, m):
-        self._register_norway(m)
+        self.use_feed(m, "norway", "norway_sample")
 
         def events(lat, lon, province=None):
             # area names, from headlines like "High water level, yellow level, <area>, ..."
@@ -462,30 +623,24 @@ class TestMeteoalert(unittest.TestCase):
                          ["Coast and fjords in Hordaland", "Coast and fjords in Rogaland"])
 
     @requests_mock.mock()
-    def test_alert_fetched_once(self, m):
-        """The flood has two feed entries (one per area) sharing a CAP document"""
-        self._register_norway(m)
-
+    def test_alert_listed_once(self, m):
+        """The flood has two areas, both matching, but is one alert"""
+        self.use_feed(m, "norway", "norway_sample")
         alerts = Meteoalert("Norway", "deler av Østlandet").get_alerts()
         self.assertEqual([a["event"] for a in alerts], ["Flood"])
-        cap_requests = [r for r in m.request_history if "15082db6" in r.url]
-        self.assertEqual(len(cap_requests), 1)
 
     @requests_mock.mock()
     def test_name_and_point_disagree(self, m):
-        """uk_ice_sample.xml (15 Nov 2026) has one ice warning naming seven
+        """uk_ice_sample.json (15 Nov 2026) has one ice warning naming seven
         areas, with a polygon that covers only part of them: northern
         Scotland and the far north of England, not Manchester, Newcastle or
         the Western Isles. A name matches the whole area; a point only the
         polygon, so the two disagree there."""
-        m.get("/feeds/meteoalarm-legacy-atom-united-kingdom", text=read("uk_ice_sample.xml"))
-        m.get(re.compile("/api/v1/warnings/feeds-united-kingdom/"),
-              text=read("uk_ice_sample_detail.xml"))
+        self.use_feed(m, "united-kingdom", "uk_ice_sample")
 
         def events(province=None, point=(None, None)):
-            with clock("2026-11-15T20:00:00"):
-                alerts = Meteoalert("United-Kingdom", province, latitude=point[0],
-                                    longitude=point[1]).get_alerts()
+            alerts = Meteoalert("United-Kingdom", province, latitude=point[0],
+                                longitude=point[1]).get_alerts()
             return [a["event"] for a in alerts]
 
         ice = ["Yellow ice warning"]
@@ -575,10 +730,8 @@ class TestMeteoalert(unittest.TestCase):
 
     @requests_mock.mock()
     def test_geocode_match(self, m):
-        """uk_sample.xml is an older UK feed, with EMMA_IDs and no polygons"""
-        m.get("/feeds/meteoalarm-legacy-atom-united-kingdom", text=read("uk_sample.xml"))
-        m.get(re.compile("/api/v1/warnings/feeds-united-kingdom/"),
-              text=read("uk_nothern_ireland_sample_detail.xml"))
+        """uk_sample.json is an older UK feed, with EMMA_IDs and no polygons"""
+        self.use_feed(m, "united-kingdom", "uk_sample")
 
         # without geocodes a point matches nothing here
         meteo = Meteoalert("United-Kingdom", latitude=BELFAST[0], longitude=BELFAST[1])
@@ -586,60 +739,119 @@ class TestMeteoalert(unittest.TestCase):
         self.assertFalse(meteo.geocodes_outdated)
 
         geocodes = {"codes": ["UK108"], "known": UK_CODES}
-        m.reset_mock()
         meteo = Meteoalert("United-Kingdom", latitude=BELFAST[0], longitude=BELFAST[1],
                            geocodes=geocodes)
-        self.assertEqual(len(meteo.get_alerts()), 2)
-        # the two CAP documents with a Northern Ireland entry
-        fetched = sorted(r.url.rsplit("/", 1)[-1][:8] for r in m.request_history
-                         if "/api/v1/warnings/" in r.url)
-        self.assertEqual(fetched, ["a4647d38", "bca9d20a"])
+        # the two alerts with a Northern Ireland area
+        northern_ireland = fixture_identifiers("uk_sample", "a4647d38", "bca9d20a")
+        self.assertEqual(identifiers(meteo.get_alerts()), northern_ireland)
         self.assertFalse(meteo.geocodes_outdated)
         # geocodes alone are enough
-        self.assertEqual(len(Meteoalert("United-Kingdom", geocodes=geocodes).get_alerts()), 2)
+        self.assertEqual(identifiers(Meteoalert("United-Kingdom", geocodes=geocodes).get_alerts()),
+                         northern_ireland)
 
         # a code in the feed but not in geocodes
         meteo = Meteoalert("United-Kingdom", geocodes={"codes": ["UK108"], "known": UK_CODES[:-1]})
         self.assertEqual(len(meteo.get_alerts()), 2)
         self.assertTrue(meteo.geocodes_outdated)
+        # the feed has EMMA_IDs, so the aliases weren't needed
+        self.assertEqual(m.call_count, 4)
 
     @requests_mock.mock()
-    def test_geocodes_match_emma_ids_in_links(self, m):
-        """france_sample.xml gives areas only as NUTS3 codes, as Belgium's,
-        Romania's and Bulgaria's feeds do, but each entry's link names its
-        EMMA_ID: https://meteoalarm.org?geocode=EMMA_ID:FR035 (#28)"""
-        m.get("/feeds/meteoalarm-legacy-atom-france", text=read("france_sample.xml"))
-        m.get(re.compile("/api/v1/warnings/feeds-france/"), text=read("france_sample_detail.xml"))
-        france = ["FR029", "FR032", "FR033", "FR034", "FR035", "FR036"]
+    def test_geocodes_match_aliases(self, m):
+        """france_sample.json gives areas only as NUTS3 codes, as Belgium's,
+        Romania's and Bulgaria's feeds do. MeteoAlarm's aliases file maps
+        them to EMMA_IDs: Haute Savoie, NUTS3 FR718, is FR035 (#28, #45)"""
+        self.use_feed(m, "france", "france_sample")
+        aliases = self.use_aliases(m)
 
-        # Haute Savoie (NUTS3 FR718) is in both CAP documents
-        meteo = Meteoalert("France", geocodes={"codes": ["FR035"], "known": france})
-        self.assertEqual(len(meteo.get_alerts()), 2)
-        self.assertEqual(sorted(cap_ids(m)), ["04d497d4", "2f32f9f9"])
+        # Haute Savoie is in both alerts
+        meteo = Meteoalert("France", geocodes={"codes": ["FR035"], "known": FRANCE})
+        self.assertEqual(identifiers(meteo.get_alerts()), fixture_identifiers("france_sample", ""))
         self.assertFalse(meteo.geocodes_outdated)
 
         # a NUTS3 code isn't an EMMA_ID, so geocodes can't hold one
-        meteo = Meteoalert("France", geocodes={"codes": ["FR718"], "known": france})
+        meteo = Meteoalert("France", geocodes={"codes": ["FR718"], "known": FRANCE})
         self.assertEqual(meteo.get_alerts(), [])
-        # a link's EMMA_ID that geocodes don't know means they need updating
-        meteo = Meteoalert("France", geocodes={"codes": ["FR035"], "known": france[1:]})
+        # an EMMA_ID that geocodes don't know means they need updating
+        meteo = Meteoalert("France", geocodes={"codes": ["FR035"], "known": FRANCE[1:]})
         meteo.get_alerts()
         self.assertTrue(meteo.geocodes_outdated)
+        self.assertEqual(aliases.call_count, 1)
 
     @requests_mock.mock()
     def test_geocodes_match_fips_areas(self, m):
-        """ireland_sample.xml gives areas as FIPS codes, as part of Ireland's
-        feed still does: Cork (FIPS EI04) is EMMA_ID IE007 in its links"""
-        m.get("/feeds/meteoalarm-legacy-atom-ireland", text=read("ireland_sample.xml"))
-        m.get(re.compile("/api/v1/warnings/feeds-ireland/"), text=read("ireland_sample_detail.xml"))
-        entries = xmltodict.parse(read("ireland_sample.xml"))["feed"]["entry"]
-        known = sorted(set().union(*(Meteoalert.emma_ids(entry) for entry in entries)))
+        """ireland_sample.json gives areas as FIPS codes, as part of Ireland's
+        feed still does: Cork (FIPS EI04) is EMMA_ID IE007"""
+        self.use_feed(m, "ireland", "ireland_sample")
+        self.use_aliases(m)
+        known = sorted({emma for emma, *_ in (line.split(",") for line in
+                                              read("aliases_sample.csv").splitlines()[1:])
+                        if emma.startswith("IE")})
 
         meteo = Meteoalert("Ireland", geocodes={"codes": ["IE007"], "known": known})
-        self.assertEqual(len(meteo.get_alerts()), 6)
-        self.assertEqual(sorted(cap_ids(m)), ["1f102fc1", "3a474d6b", "558830a2",
-                                              "5bb29452", "5e2aaa57", "a0ede961"])
+        self.assertEqual(identifiers(meteo.get_alerts()), fixture_identifiers(
+            "ireland_sample", "1f102fc1", "3a474d6b", "558830a2", "5bb29452", "5e2aaa57",
+            "a0ede961"))
         self.assertFalse(meteo.geocodes_outdated)
+
+    @requests_mock.mock()
+    def test_aliases_unavailable(self, m):
+        """Without the aliases, matching that needs them fails; with an
+        earlier download, that is kept"""
+        self.use_feed(m, "france", "france_sample")
+        m.get(GEOCODES_LISTING, status_code=503)
+        ref, name = ALIASES_FALLBACK
+        pinned = m.get(f"{GEOCODES_FILES}{ref}/{name}", status_code=503)
+        meteo = Meteoalert("France", "FR035")
+        self.assertRaises(ServerError, meteo.get_alerts)
+        # names still match
+        self.assertEqual(len(Meteoalert("France", "Haute Savoie").get_alerts()), 2)
+
+        # the first download falls back to the pinned version
+        pinned = m.get(f"{GEOCODES_FILES}{ref}/{name}", text=read("aliases_sample.csv"))
+        self.assertEqual(len(meteo.get_alerts()), 2)
+        self.assertEqual(pinned.call_count, 1)
+        # and is kept when MeteoAlarm can't be reached a day later
+        with clock("2022-12-08T13:00:00"):
+            self.assertEqual(len(meteo.get_alerts()), 2)
+        self.assertEqual(pinned.call_count, 1)
+
+    def test_parse_aliases(self):
+        self.assertEqual(parse_aliases("﻿CODE,ALIAS_CODE,ALIAS_TYPE\n"
+                                       "BE006,BE35,NUTS2\nCZ03101,3101,CISORP\n,x,y\n"),
+                         {("NUTS2", "BE35"): "BE006", ("CISORP", "3101"): "CZ03101"})
+        self.assertRaises(UnexpectedError, parse_aliases, "<html>")
+
+    @requests_mock.mock()
+    def test_get_aliases(self, m):
+        m.get(GEOCODES_LISTING, json=LISTING)
+        first = m.get(ALIASES_URL, text="CODE,ALIAS_CODE,ALIAS_TYPE\nFR035,FR718,NUTS3\n")
+        with clock("2026-10-29T12:00:00"):
+            self.assertEqual(get_aliases(), {("NUTS3", "FR718"): "FR035"})
+        # kept for a day
+        with clock("2026-10-30T11:59:00"):
+            get_aliases()
+        self.assertEqual(m.call_count, 2)
+        # then the listing is read again, and the same version kept
+        with clock("2026-10-30T12:00:00"):
+            get_aliases()
+        self.assertEqual((m.call_count, first.call_count), (3, 1))
+
+        # a newer version is downloaded
+        newer = "MeteoAlarm_Geocodes-Aliases_2026_12_01.csv"
+        m.get(GEOCODES_LISTING, json=LISTING + [{"path": newer}])
+        m.get(GEOCODES_FILES + "master/" + newer, text="CODE,ALIAS_CODE,ALIAS_TYPE\nFR035,FR718,NUTS3\n"
+                                                      "BE006,BE35,NUTS2\n")
+        with clock("2026-12-02T12:00:00"):
+            self.assertEqual(len(get_aliases()), 2)
+
+        # a bad listing keeps what there is
+        m.get(GEOCODES_LISTING, json=[{"path": "README.md"}])
+        with clock("2026-12-04T12:00:00"):
+            self.assertEqual(len(get_aliases()), 2)
+        # without one, the pinned version is tried
+        core._aliases.clear()
+        self.assertRaises(UnexpectedError, get_aliases)
 
     def test_emma_ids(self):
         def entry(geocode=None, *hrefs):
@@ -732,20 +944,6 @@ class TestMeteoalert(unittest.TestCase):
         m.get(GEOCODES_FILES + "master/MeteoAlarm_Geocodes_2026_07_31.json",
               text='{"features": [{"type": "Feature", ')
         self.assertRaises(UnexpectedError, update_geocodes, *BELFAST)
-
-    @staticmethod
-    def _register_norway(m):
-        m.get("/feeds/meteoalarm-legacy-atom-norway", text=read("norway_sample.xml"))
-        for uuid in NORWAY:
-            m.get(re.compile("/api/v1/warnings/feeds-norway/" + uuid),
-                  text=read(f"norway_sample_detail_{uuid}.xml"))
-
-    @staticmethod
-    def _register_multiple(m):
-        m.get("/feeds/meteoalarm-legacy-atom-united-kingdom", text=read("uk_multiple_sample.xml"))
-        for uuid, name in MULTIPLE:
-            m.get("/api/v1/warnings/feeds-united-kingdom/" + uuid,
-                  text=read(f"uk_multiple_detail_{name}.xml"))
 
 
 if __name__ == "__main__":

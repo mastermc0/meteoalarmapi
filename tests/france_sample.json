@@ -1,0 +1,384 @@
+{
+ "warnings": [
+  {
+   "alert": {
+    "identifier": "2.49.0.0.250.0.FR.20221207160058.764028",
+    "sender": "vigilance@meteo.fr",
+    "sent": "2022-12-07T15:00:58+00:00",
+    "status": "Actual",
+    "msgType": "Alert",
+    "scope": "Public",
+    "references": "vigilance@meteo.fr,2.49.0.0.250.0.FR.20221206160108.315028,2022-12-06T16:01:08+01:00",
+    "info": [
+     {
+      "language": "fr-FR",
+      "category": [
+       "Met"
+      ],
+      "event": "Vigilance jaune avalanches",
+      "responseType": [
+       "AllClear"
+      ],
+      "urgency": "Future",
+      "severity": "Moderate",
+      "certainty": "Likely",
+      "effective": "2022-12-07T15:00:00+00:00",
+      "onset": "2022-12-07T15:00:00+00:00",
+      "expires": "2022-12-08T15:00:00+00:00",
+      "senderName": "METEO-FRANCE",
+      "headline": "Vigilance jaune avalanches",
+      "description": "Des phenomenes habituels dans la region mais occasionnellement et localement dangereux sont prevus , \t         (ex. mistral, orage d?ete, montee des eaux, fortes vagues submergeant le littoral)",
+      "instruction": "Soyez attentifs; si vous pratiquez des activites sensibles au risque meteorologique ou a proximite d'un rivage ou d'un cours d'eau; tenez-vous au courant de l?evolution de la situation.",
+      "web": "http://vigilance.meteofrance.com/",
+      "contact": "METEO-FRANCE",
+      "parameter": [
+       {
+        "valueName": "awareness_level",
+        "value": "2; yellow; Moderate"
+       },
+       {
+        "valueName": "awareness_type",
+        "value": "9; avalanches"
+       }
+      ],
+      "area": [
+       {
+        "areaDesc": "Haute Savoie",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR718"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Savoie",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR717"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Isere",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR714"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Alpes Maritimes",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR823"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Hautes Alpes",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR822"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Alpes de Haute Provence",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR821"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "language": "en-GB",
+      "category": [
+       "Met"
+      ],
+      "event": "Moderate avalanches warning",
+      "responseType": [
+       "AllClear"
+      ],
+      "urgency": "Future",
+      "severity": "Moderate",
+      "certainty": "Likely",
+      "effective": "2022-12-07T15:00:00+00:00",
+      "onset": "2022-12-07T15:00:00+00:00",
+      "expires": "2022-12-08T15:00:00+00:00",
+      "senderName": "METEO-FRANCE",
+      "headline": "Moderate avalanches warning",
+      "description": "Although rather usual in this region, locally or potentially dangerous phenomena are expected. (such as local winds, summer thunderstorms, rising streams or high waves)",
+      "instruction": "Be aware and pay attention to the latest weather updates, especially if you carry out activities exposed to weather or close to a stream or shoreline.",
+      "web": "http://vigilance.meteofrance.com/",
+      "contact": "METEO-FRANCE",
+      "parameter": [
+       {
+        "valueName": "awareness_level",
+        "value": "2; yellow; Moderate"
+       },
+       {
+        "valueName": "awareness_type",
+        "value": "9; avalanches"
+       }
+      ],
+      "area": [
+       {
+        "areaDesc": "Haute Savoie",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR718"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Savoie",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR717"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Isere",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR714"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Alpes Maritimes",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR823"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Hautes Alpes",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR822"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Alpes de Haute Provence",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR821"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "uuid": "04d497d4-d114-4d6b-93ba-13fa7ed577fe"
+  },
+  {
+   "alert": {
+    "identifier": "2.49.0.0.250.0.FR.20221207060126.964028",
+    "sender": "vigilance@meteo.fr",
+    "sent": "2022-12-07T05:01:26+00:00",
+    "status": "Actual",
+    "msgType": "Update",
+    "scope": "Public",
+    "references": "vigilance@meteo.fr,2.49.0.0.250.0.FR.20221206160108.315028,2022-12-06T16:01:08+01:00",
+    "info": [
+     {
+      "language": "fr-FR",
+      "category": [
+       "Met"
+      ],
+      "event": "Vigilance jaune avalanches",
+      "responseType": [
+       "AllClear"
+      ],
+      "urgency": "Future",
+      "severity": "Moderate",
+      "certainty": "Likely",
+      "effective": "2022-12-07T05:01:00+00:00",
+      "onset": "2022-12-07T05:00:00+00:00",
+      "expires": "2022-12-07T05:01:00+00:00",
+      "senderName": "METEO-FRANCE",
+      "headline": "Vigilance jaune avalanches",
+      "description": "Des phenomenes habituels dans la region mais occasionnellement et localement dangereux sont prevus , \t         (ex. mistral, orage d?ete, montee des eaux, fortes vagues submergeant le littoral)",
+      "instruction": "Soyez attentifs; si vous pratiquez des activites sensibles au risque meteorologique ou a proximite d'un rivage ou d'un cours d'eau; tenez-vous au courant de l?evolution de la situation.",
+      "web": "http://vigilance.meteofrance.com/",
+      "contact": "METEO-FRANCE",
+      "parameter": [
+       {
+        "valueName": "awareness_level",
+        "value": "2; yellow; Moderate"
+       },
+       {
+        "valueName": "awareness_type",
+        "value": "9; avalanches"
+       }
+      ],
+      "area": [
+       {
+        "areaDesc": "Haute Savoie",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR718"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Savoie",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR717"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Isere",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR714"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Alpes Maritimes",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR823"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Hautes Alpes",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR822"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Alpes de Haute Provence",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR821"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "language": "en-GB",
+      "category": [
+       "Met"
+      ],
+      "event": "Moderate avalanches warning",
+      "responseType": [
+       "AllClear"
+      ],
+      "urgency": "Future",
+      "severity": "Moderate",
+      "certainty": "Likely",
+      "effective": "2022-12-07T05:01:00+00:00",
+      "onset": "2022-12-07T05:00:00+00:00",
+      "expires": "2022-12-07T05:01:00+00:00",
+      "senderName": "METEO-FRANCE",
+      "headline": "Moderate avalanches warning",
+      "description": "Although rather usual in this region, locally or potentially dangerous phenomena are expected. (such as local winds, summer thunderstorms, rising streams or high waves)",
+      "instruction": "Be aware and pay attention to the latest weather updates, especially if you carry out activities exposed to weather or close to a stream or shoreline.",
+      "web": "http://vigilance.meteofrance.com/",
+      "contact": "METEO-FRANCE",
+      "parameter": [
+       {
+        "valueName": "awareness_level",
+        "value": "2; yellow; Moderate"
+       },
+       {
+        "valueName": "awareness_type",
+        "value": "9; avalanches"
+       }
+      ],
+      "area": [
+       {
+        "areaDesc": "Haute Savoie",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR718"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Savoie",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR717"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Isere",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR714"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Alpes Maritimes",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR823"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Hautes Alpes",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR822"
+         }
+        ]
+       },
+       {
+        "areaDesc": "Alpes de Haute Provence",
+        "geocode": [
+         {
+          "valueName": "NUTS3",
+          "value": "FR821"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "uuid": "2f32f9f9-06df-48aa-b0a0-10493ea07c51"
+  }
+ ]
+}
