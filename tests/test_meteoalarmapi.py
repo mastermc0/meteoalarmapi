@@ -266,7 +266,7 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
     def test_green_and_long_expired_left_out(self, m):
         """The JSON feed keeps green warnings (level 1: no warning) and about
         five days of expired ones. The legacy Atom feed listed no green ones
-        and expired ones for about two days, as the library still does."""
+        and expired ones for 24 to 48 hours."""
         m.get(FEED + "spain", json={"warnings": [
             warning("Green fog", "1; green; Minor", identifier="green"),
             warning("Yellow fog", "2; yellow; Moderate", identifier="yellow"),
@@ -439,8 +439,8 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
 
         with clock("2026-10-24T12:00:00"):
             events = [a["event"] for a in meteo.get_alerts()]
-        # the two yellows rank equally, so keep feed order
-        self.assertEqual(events, ["Amber wind warning", "Yellow rain warning", "Yellow wind warning"])
+        # of the two equal yellows, the wind has started and the rain hasn't
+        self.assertEqual(events, ["Amber wind warning", "Yellow wind warning", "Yellow rain warning"])
 
         with clock("2026-10-25T16:00:00"):
             events = [a["event"] for a in meteo.get_alerts()]
@@ -455,7 +455,7 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
         with clock("2026-10-24T12:00:00"):
             events = [a["event"] for a in meteo.get_alerts(include_expired=False)]
         # future alerts are kept: rain and amber wind only start at 20:00
-        self.assertEqual(events, ["Amber wind warning", "Yellow rain warning", "Yellow wind warning"])
+        self.assertEqual(events, ["Amber wind warning", "Yellow wind warning", "Yellow rain warning"])
 
         with clock("2026-10-25T16:00:00"):
             events = [a["event"] for a in meteo.get_alerts(include_expired=False)]
@@ -483,6 +483,27 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
         self.assertEqual(data["awareness_type"], "1; Wind")
         self.assertEqual(data["category"], "Met")
         self.assertNotIn("area", data)
+
+    @requests_mock.mock()
+    def test_equal_alerts_order(self, m):
+        """Equally severe alerts: started ones first, then the earliest onset,
+        whatever the feed's order and time zones"""
+        warnings = [
+            warning(identifier="tomorrow", onset="2026-10-25T00:00:00+02:00"),
+            warning(identifier="tonight", onset="2026-10-24T20:30:00+00:00"),
+            warning(identifier="also tonight", onset="2026-10-24T20:30:00+00:00"),
+            warning(identifier="started", onset="2026-10-24T11:00:00+00:00"),
+            warning(identifier="sent at 8"),
+            warning(identifier="amber", level="3; orange; Severe",
+                    onset="2026-10-25T06:00:00+00:00"),
+        ]
+        for feed_order in (warnings, warnings[::-1]):
+            m.get(FEED + "spain", json={"warnings": feed_order})
+            with clock("2026-10-24T12:00:00"):
+                alerts = Meteoalert("Spain", "Wales").get_alerts()
+            self.assertEqual([a["identifier"] for a in alerts],
+                             ["amber", "sent at 8", "started", "tonight", "also tonight",
+                              "tomorrow"])
 
     def test_expired_alert_not_preferred(self):
         meteo = Meteoalert("United-Kingdom", "Highlands & Eilean Siar")

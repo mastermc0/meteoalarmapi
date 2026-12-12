@@ -141,8 +141,8 @@ class TestAsyncMeteoalert(FixtureMixin, unittest.IsolatedAsyncioTestCase):
 
         with clock("2026-10-24T12:00:00"):
             events = [a["event"] for a in await meteo.async_get_alerts()]
-        # the two equal yellows keep feed order
-        self.assertEqual(events, ["Amber wind warning", "Yellow rain warning", "Yellow wind warning"])
+        # of the two equal yellows, the wind has started and the rain hasn't
+        self.assertEqual(events, ["Amber wind warning", "Yellow wind warning", "Yellow rain warning"])
 
         with clock("2026-10-25T16:00:00"):
             events = [a["event"] for a in await meteo.async_get_alerts()]

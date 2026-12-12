@@ -42,9 +42,9 @@ RETRY_DELAY = 2
 # A legacy Atom feed entry's link to its area:
 # https://meteoalarm.org?geocode=EMMA_ID:FR035
 LINK_EMMA_ID = re.compile(r"[?&]geocode=EMMA_ID:(\w+)")
-# The JSON feed keeps about five days of expired warnings; the legacy Atom
-# feed kept them for about two days after they ended, so by default do the
-# same (the expired_max_age option)
+# The JSON feed keeps about five days of expired warnings. The legacy Atom
+# feed kept those that expired since the start of yesterday (UTC), so for 24
+# to 48 hours. By default keep them for 48 hours (the expired_max_age option).
 EXPIRED_MAX_AGE = timedelta(hours=48)
 # A province that looks like an EMMA_ID code (FR035, CZ03101), which may need
 # the aliases file to match a feed that gives areas as NUTS or other codes
@@ -166,6 +166,15 @@ def _parse_feed(text):
     if not isinstance(warnings, list):
         raise UnexpectedError("Unexpected response from MeteoAlarm: no list of warnings")
     return warnings
+
+
+def _moment(value):
+    """A CAP time (2024-01-01T12:00:00+01:00) as a datetime, or None"""
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
 def _request(url, read_timeout=None):
@@ -407,8 +416,8 @@ class _MeteoalertBase:
         The JSON feed also lists green alerts (awareness level 1: no
         warning) and about five days of expired ones, which the legacy Atom
         feed didn't. By default green ones are left out, and expired ones
-        once they expired more than expired_max_age (48 hours) ago, as the
-        Atom feed did. include_green=True keeps green ones, ranked below
+        once they expired more than expired_max_age (48 hours) ago; the Atom
+        feed kept them for 24 to 48 hours. include_green=True keeps green ones, ranked below
         every other alert; expired_max_age=None keeps every expired one the
         feed has. These apply to suggest_areas() and partial_areas too.
         """
@@ -436,7 +445,7 @@ class _MeteoalertBase:
         """The CAP alerts in a JSON feed's warnings, in feed order, leaving out
         repeats and, unless asked for, green ones (awareness level 1: no
         warning) and those that expired more than expired_max_age ago. The
-        legacy Atom feed listed neither, and the JSON feed keeps days of them."""
+        JSON feed keeps days of them, which the legacy Atom feed didn't."""
         alerts, seen = [], set()
         for warning in warnings:
             alert = warning.get("alert") if isinstance(warning, dict) else None
@@ -461,14 +470,9 @@ class _MeteoalertBase:
         return False
 
     def _expired_long_ago(self, expires):
-        if self.expired_max_age is None:
+        moment = _moment(expires)
+        if self.expired_max_age is None or moment is None:
             return False
-        try:
-            moment = datetime.fromisoformat(expires.replace("Z", "+00:00"))
-        except (AttributeError, ValueError):
-            return False
-        if moment.tzinfo is None:
-            moment = moment.replace(tzinfo=timezone.utc)
         return moment <= _utcnow() - self.expired_max_age
 
     @staticmethod
@@ -542,7 +546,6 @@ class _MeteoalertBase:
         if not include_expired:
             # Feeds keep warnings for a while after they end
             parsed = [a for a in parsed if not self.is_expired(a.get("expires"))]
-        # sorted() is stable, so equally ranked alerts keep feed order
         return sorted(parsed, key=self.alert_rank, reverse=True)
 
     def _parse_alert(self, alert):
@@ -575,29 +578,34 @@ class _MeteoalertBase:
         return data
 
     def alert_rank(self, data):
-        """Sort key for an alert: (not expired, not green, awareness level,
-        severity). A green alert (level 1: no warning, kept with
-        include_green=True) ranks below any other."""
+        """Sort key for an alert, the highest first: (not expired, not green,
+        awareness level, severity, started, earliest onset, identifier). A
+        green alert (level 1: no warning, kept with include_green=True) ranks
+        below any other. Between equally severe alerts, one that has started
+        comes before one that hasn't, then the earliest onset; the identifier
+        only keeps the order from depending on the feed's."""
         level = re.match(r"\s*(\d+)", data.get("awareness_level") or "")
         level = int(level.group(1)) if level else 0
         severity = data.get("severity")
+        # CAP: without an onset, an alert starts when it takes effect, and
+        # without that, when it's sent
+        onset = next((moment for moment in map(_moment, (
+            data.get("onset"), data.get("effective"), data.get("sent"))) if moment), None)
         return (
             not self.is_expired(data.get("expires")),
             level != 1,
             level,
             SEVERITIES.index(severity) if severity in SEVERITIES else 0,
+            onset is None or onset <= _utcnow(),
+            -onset.timestamp() if onset else float("-inf"),
+            data.get("identifier") or "",
         )
 
     @staticmethod
     def is_expired(expires):
         """Whether a CAP time (2024-01-01T12:00:00+01:00) is in the past"""
-        try:
-            moment = datetime.fromisoformat(expires.replace("Z", "+00:00"))
-        except (AttributeError, ValueError):
-            return False
-        if moment.tzinfo is None:
-            moment = moment.replace(tzinfo=timezone.utc)
-        return moment <= _utcnow()
+        moment = _moment(expires)
+        return moment is not None and moment <= _utcnow()
 
     def _suggested_areas(self, alerts, name):
         """The area names in the alerts that contain name, ignoring case, sorted.
