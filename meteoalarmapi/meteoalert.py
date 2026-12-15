@@ -306,6 +306,14 @@ def resolve_geocodes(latitude, longitude, text, version):
     the matching codes, every code of the same country (to notice new ones),
     the point, the file version and when it was checked. It's JSON-safe, so
     the caller can store it.
+
+    countries and covered_countries tell whether the point is in the country
+    whose feed is read: the codes of the countries whose areas contain it, and
+    of every country with areas in the file (ISO 3166). The outlines
+    are coarse, so near a border a point can be in no area or only in a
+    neighbour's. So it's likely outside a country that is in covered_countries
+    when countries isn't empty and doesn't have it; otherwise the file can't
+    tell.
     """
     point = (float(latitude), float(longitude))
     areas = []
@@ -318,6 +326,8 @@ def resolve_geocodes(latitude, longitude, text, version):
     return {
         "codes": [code for code, _, inside in areas if inside],
         "known": sorted(code for code, country, _ in areas if country in countries),
+        "countries": sorted(filter(None, countries)),
+        "covered_countries": sorted({country for _, country, _ in areas if country}),
         "latitude": point[0],
         "longitude": point[1],
         "version": version,
