@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## meteoalarmapi 0.12.0 - Unreleased
+## meteoalarmapi 0.12.0 - 2026-12-15
 - `update_geocodes()` and `async_update_geocodes()` also return `countries`, the codes of the countries whose areas contain the point, and `covered_countries`, those of every country with areas in MeteoAlarm's geocodes file (ISO 3166 codes). Together they tell when a point is likely outside the country whose feed is read. Some countries, such as Switzerland and Sweden, have no areas in the file, so it can't tell for those. A dict stored by an earlier version gets both keys once there's a newer file.
 
 ## meteoalarmapi 0.11.0 - 2026-12-12
