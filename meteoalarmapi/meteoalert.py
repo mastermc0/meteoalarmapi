@@ -309,7 +309,7 @@ def resolve_geocodes(latitude, longitude, text, version):
 
     countries and covered_countries tell whether the point is in the country
     whose feed is read: the codes of the countries whose areas contain it, and
-    of every country with areas in the file (ISO 3166, but UK). The outlines
+    of every country with areas in the file (ISO 3166). The outlines
     are coarse, so near a border a point can be in no area or only in a
     neighbour's. So it's likely outside a country that is in covered_countries
     when countries isn't empty and doesn't have it; otherwise the file can't

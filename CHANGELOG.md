@@ -5,7 +5,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## meteoalarmapi 0.12.0 - Unreleased
-- `update_geocodes()` and `async_update_geocodes()` also return `countries`, the codes of the countries whose areas contain the point, and `covered_countries`, those of every country with areas in MeteoAlarm's geocodes file (ISO 3166 codes, but `UK`). Together they tell when a point is likely outside the country whose feed is read. Some countries, such as Switzerland and Sweden, have no areas in the file, so it can't tell for those. A dict stored by an earlier version gets both keys once there's a newer file.
+- `update_geocodes()` and `async_update_geocodes()` also return `countries`, the codes of the countries whose areas contain the point, and `covered_countries`, those of every country with areas in MeteoAlarm's geocodes file (ISO 3166 codes). Together they tell when a point is likely outside the country whose feed is read. Some countries, such as Switzerland and Sweden, have no areas in the file, so it can't tell for those. A dict stored by an earlier version gets both keys once there's a newer file.
 
 ## meteoalarmapi 0.11.0 - 2026-12-12
 - Alerts are read from MeteoAlarm's JSON API (`api/v1/warnings/feeds-<country>`) instead of the legacy Atom feed (`feeds/meteoalarm-legacy-atom-<country>`) and one CAP document per alert (#45). The JSON feed has each whole CAP alert, so an update is one request, and on 11 Dec 2026 it failed far less often: 15% of requests against 68% for the Atom feed. The alerts' fields and the exceptions are the same. Both `Meteoalert` and `AsyncMeteoalert` change.
