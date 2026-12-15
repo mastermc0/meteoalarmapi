@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## meteoalarmapi 0.11.0 - Unreleased
+## meteoalarmapi 0.11.0 - 2026-12-12
 - Alerts are read from MeteoAlarm's JSON API (`api/v1/warnings/feeds-<country>`) instead of the legacy Atom feed (`feeds/meteoalarm-legacy-atom-<country>`) and one CAP document per alert (#45). The JSON feed has each whole CAP alert, so an update is one request, and on 11 Dec 2026 it failed far less often: 15% of requests against 68% for the Atom feed. The alerts' fields, ranking and exceptions are the same. Both `Meteoalert` and `AsyncMeteoalert` change.
 - The JSON feed also lists green warnings (awareness level 1: no warning) and about five days of expired ones. By default both are left out: green ones always, as in the Atom feed, and expired ones 48 hours after they expire (the Atom feed kept them for 24 to 48 hours, until the end of the next day in UTC). Two new keyword-only options on `Meteoalert` and `AsyncMeteoalert` change that: `include_green=True` keeps green alerts, ranked below every other alert, and `expired_max_age` sets how long after expiry an alert is kept (default `EXPIRED_MAX_AGE`, 48 hours; `None` keeps every expired alert the feed has). Both apply to `suggest_areas()` and `partial_areas` too. `include_expired=False` still leaves out all expired alerts.
 - Alerts that rank equally no longer keep their order in the feed, which differs between the two feeds: ones that have started come first, then the earliest `onset`. So `get_alert()` can return a different one of several equally severe alerts than before.
@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - `AsyncMeteoalert` reads the feed in the event loop's default executor, since some countries' feeds are over 10 MB.
 - `xmltodict` is no longer a dependency.
 
-## meteoalarmapi 0.10.0 - Unreleased
+## meteoalarmapi 0.10.0 - Released as part of 0.11.0
 - A request that gets a 5xx from MeteoAlarm is retried once, `RETRY_DELAY` (2) seconds later, before `ServerError` is raised. MeteoAlarm's servers return brief, random 500s that pass within seconds (#43): measured on 11 Dec 2026, a retry 2 seconds later succeeded for 6 of 9 failed requests. This covers the feed, each CAP document and the geocodes files, in both `Meteoalert` and `AsyncMeteoalert`. Other errors, such as a 404 or a timeout, aren't retried.
 
 ## meteoalarmapi 0.9.0 - 2026-11-26
