@@ -705,6 +705,8 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
             "codes": ["UK108"],
             # every code of the point's country, but not France's
             "known": ["UK108", "UK117"],
+            "countries": ["UK"],
+            "covered_countries": ["FR", "IE", "LT", "UK"],
             "latitude": BELFAST[0],
             "longitude": BELFAST[1],
             "version": "MeteoAlarm_Geocodes_2026_07_31.json",
@@ -717,16 +719,20 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
         self.assertEqual(codes(52.25, -4.0), [])  # in Wales's hole
         self.assertEqual(codes(53.3, -4.4), ["UK117"])  # Anglesey
         # a point in no area, such as at sea, knows no codes either
-        self.assertEqual(resolve_geocodes(47.0, -5.0, text, "v")["known"], [])
+        at_sea = resolve_geocodes(47.0, -5.0, text, "v")
+        self.assertEqual(at_sea["known"], [])
+        self.assertEqual(at_sea["countries"], [])
+        self.assertEqual(at_sea["covered_countries"], ["FR", "IE", "LT", "UK"])
 
         # Lithuania has municipalities inside counties: warnings for either apply
         self.assertEqual(codes(54.7, 22.5), ["LT001", "LT049"])
         self.assertEqual(codes(55.5, 21.5), ["LT001"])
 
-        # known goes by the file's country, not the code's prefix
+        # known and countries go by the file's country, not the code's prefix
         dublin = resolve_geocodes(53.35, -6.26, text, "v")
         self.assertEqual(dublin["codes"], ["EI04"])
         self.assertEqual(dublin["known"], ["EI04", "IE001"])
+        self.assertEqual(dublin["countries"], ["IE"])
 
     @requests_mock.mock()
     def test_geocode_match(self, m):
