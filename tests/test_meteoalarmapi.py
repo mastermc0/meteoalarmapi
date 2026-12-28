@@ -705,8 +705,8 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
             "codes": ["UK108"],
             # every code of the point's country, but not France's
             "known": ["UK108", "UK117"],
-            "countries": ["UK"],
-            "covered_countries": ["FR", "IE", "LT", "UK"],
+            "countries": ["GB"],
+            "covered_countries": ["FR", "GB", "IE", "LT"],
             "latitude": BELFAST[0],
             "longitude": BELFAST[1],
             "version": "MeteoAlarm_Geocodes_2026_07_31.json",
@@ -722,7 +722,14 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
         at_sea = resolve_geocodes(47.0, -5.0, text, "v")
         self.assertEqual(at_sea["known"], [])
         self.assertEqual(at_sea["countries"], [])
-        self.assertEqual(at_sea["covered_countries"], ["FR", "IE", "LT", "UK"])
+        self.assertEqual(at_sea["covered_countries"], ["FR", "GB", "IE", "LT"])
+
+        # EU sources write Greece as EL; callers always get the ISO code
+        greek = resolve_geocodes(
+            *BELFAST, text.replace('"country": "UK"', '"country": "EL"'), "v")
+        self.assertEqual(greek["countries"], ["GR"])
+        self.assertEqual(greek["covered_countries"], ["FR", "GR", "IE", "LT"])
+        self.assertEqual(greek["known"], ["UK108", "UK117"])
 
         # Lithuania has municipalities inside counties: warnings for either apply
         self.assertEqual(codes(54.7, 22.5), ["LT001", "LT049"])
