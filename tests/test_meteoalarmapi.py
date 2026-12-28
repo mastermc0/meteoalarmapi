@@ -876,6 +876,10 @@ class TestMeteoalert(FixtureMixin, unittest.TestCase):
             {"valueName": "NUTS2", "value": "BE35"},
             "https://meteoalarm.org?geocode=EMMA_ID:BE006",
             "https://feeds.meteoalarm.org/api/v1/warnings/feeds-belgium/1234")), {"BE006"})
+        # an EMMA_ID without a value isn't a code, and doesn't break matching
+        empty = entry([{"valueName": "EMMA_ID"}, {"valueName": "EMMA_ID", "value": None}])
+        self.assertEqual(Meteoalert.emma_ids(empty), set())
+        self.assertFalse(Meteoalert("france", "Nord").is_location_match(empty, "Nord"))
         # a single link, and links to other things
         self.assertEqual(Meteoalert.emma_ids({"link": {
             "@href": "https://meteoalarm.org?geocode=EMMA_ID:RO025"}}), {"RO025"})

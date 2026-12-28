@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## meteoalarmapi 0.13.0 - Unreleased
+- The library has type hints and a `py.typed` marker, so mypy and other type checkers check code that uses it, as Home Assistant's `strict-typing` rule needs. It passes `mypy --strict`, which CI now runs. Alerts and the `update_geocodes()` dict are typed as `dict[str, Any]`, since their keys depend on the feed.
+- An area whose `EMMA_ID` geocode has no value, or one that isn't text, is no longer read as a code. Before, it raised `AttributeError` when matching a province.
 - `countries` and `covered_countries` from `update_geocodes()` and `async_update_geocodes()` are always ISO 3166 codes, even if MeteoAlarm's geocodes file writes the United Kingdom as `UK` or Greece as `EL`, as EU sources often do: they become `GB` and `GR` (#50). The current file already uses ISO codes, so nothing changes with it.
 
 ## meteoalarmapi 0.12.0 - 2026-12-15

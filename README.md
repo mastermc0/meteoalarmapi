@@ -127,6 +127,7 @@ Reading the feed (over 10 MB for some countries) and the geocodes file runs in t
 - A 5xx from MeteoAlarm is retried once, 2 seconds later, since its servers return brief, random 500s (0.10.0).
 - Each alert includes the CAP `identifier`, `message_type`, `references` and `sent`.
 - Python 3.10 or newer is required.
+- Type hints and a `py.typed` marker, checked with `mypy --strict` (0.13.0).
 
 ## Changelog
 

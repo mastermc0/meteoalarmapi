@@ -7,14 +7,25 @@ The matching, parsing and ranking do no I/O and are shared by the requests
 client here (Meteoalert) and the aiohttp one in aio.py (AsyncMeteoalert).
 """
 
+from __future__ import annotations
+
 import csv
 import io
 import json
 import re
 import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import requests
+
+# An alert, a geocodes dict or a piece of a feed: JSON objects, so any keys
+JSONObject = dict[str, Any]
+# (lat, lon)
+Point = tuple[float, float]
+# {(type, code): EMMA_ID}
+Aliases = dict[tuple[str, str], str]
 
 
 class WrongCountry(Exception):
@@ -51,12 +62,12 @@ EXPIRED_MAX_AGE = timedelta(hours=48)
 EMMA_ID_CODE = re.compile(r"[A-Za-z]{2}\d{3,}")
 
 
-def _utcnow():
+def _utcnow() -> datetime:
     # A function so tests can patch the clock
     return datetime.now(timezone.utc)
 
 
-def parse_polygon(text):
+def parse_polygon(text: str | None) -> list[Point]:
     """CAP polygon text ("lat,lon lat,lon ...") as a list of (lat, lon)"""
     points = []
     for pair in (text or "").split():
@@ -68,7 +79,7 @@ def parse_polygon(text):
     return points
 
 
-def point_in_polygon(point, polygon):
+def point_in_polygon(point: Point, polygon: list[Point]) -> bool:
     """Ray casting on lat/lon, treated as flat: fine for warning-sized areas"""
     if len(polygon) < 3:
         return False
@@ -82,7 +93,7 @@ def point_in_polygon(point, polygon):
     return inside
 
 
-def point_in_geometry(point, geometry):
+def point_in_geometry(point: Point, geometry: JSONObject) -> bool:
     """Whether (lat, lon) is inside a GeoJSON Polygon or MultiPolygon"""
     coordinates = geometry.get("coordinates") or []
     if geometry.get("type") == "Polygon":
@@ -130,10 +141,10 @@ ALIASES_MAX_AGE = timedelta(days=1)
 ISO_COUNTRIES = {"UK": "GB", "EL": "GR"}
 # {"map": {(type, code): EMMA_ID}, "version": file name, "checked": datetime},
 # shared by Meteoalert and AsyncMeteoalert
-_aliases = {}
+_aliases: dict[str, Any] = {}
 
 
-def _check_status(status_code):
+def _check_status(status_code: int) -> None:
     """Raise ServerError/UnexpectedError unless status_code is 200"""
     if status_code >= 500:
         raise ServerError(f"Server error - status code: {status_code}")
@@ -141,7 +152,7 @@ def _check_status(status_code):
         raise UnexpectedError(f"Server returned unexpected status code: {status_code}")
 
 
-def _decode(content, url):
+def _decode(content: bytes, url: str) -> str:
     """A response body as text, raising UnexpectedError when it isn't UTF-8"""
     try:
         return content.decode("utf-8")
@@ -149,14 +160,14 @@ def _decode(content, url):
         raise UnexpectedError(f"Unexpected response from {url}, not UTF-8: {err}") from err
 
 
-def _as_list(value):
+def _as_list(value: Any) -> list[Any]:
     """A JSON value as a list: [] for None, [value] for a single item"""
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
 
 
-def _parse_feed(text):
+def _parse_feed(text: str) -> list[Any]:
     """The warnings list of a JSON feed ({"warnings": [{"alert": ...}, ...]}).
 
     Raises UnexpectedError for anything else, such as a maintenance page or a
@@ -171,7 +182,7 @@ def _parse_feed(text):
     return warnings
 
 
-def _moment(value):
+def _moment(value: Any) -> datetime | None:
     """A CAP time (2024-01-01T12:00:00+01:00) as a datetime, or None"""
     try:
         moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -180,32 +191,37 @@ def _moment(value):
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
-def _request(url, read_timeout=None):
+def _request(url: str, read_timeout: float | None = None) -> requests.Response:
     """requests.get(url), retried once after RETRY_DELAY when the server
     returns a 5xx. Other errors raise UnexpectedError. read_timeout replaces
     TIMEOUT for each read."""
-    for retry in (False, True):
-        try:
-            response = requests.get(url, timeout=(TIMEOUT, read_timeout or TIMEOUT))
-        except Exception as err:
-            raise UnexpectedError(str(err)) from err
-        if response.status_code < 500 or retry:
-            return response
+    response = _request_once(url, read_timeout)
+    if response.status_code >= 500:
         time.sleep(RETRY_DELAY)
+        response = _request_once(url, read_timeout)
+    return response
 
 
-def _get(url):
+def _request_once(url: str, read_timeout: float | None) -> requests.Response:
+    try:
+        return requests.get(url, timeout=(TIMEOUT, read_timeout or TIMEOUT))
+    except Exception as err:
+        raise UnexpectedError(str(err)) from err
+
+
+def _get(url: str) -> requests.Response:
     """The response for url, raising ServerError/UnexpectedError unless it's a 200"""
     response = _request(url)
     _check_status(response.status_code)
     return response
 
 
-def _newest_geocodes_name(listing, pattern=GEOCODES_NAME, what="geocodes"):
+def _newest_geocodes_name(listing: Any, pattern: re.Pattern[str] = GEOCODES_NAME,
+                          what: str = "geocodes") -> str:
     """The newest geocodes (or aliases) file name in MeteoAlarm's decoded listing"""
     try:
-        names = [item["path"] for item in listing
-                 if pattern.fullmatch(item.get("path") or "")]
+        names: list[str] = [item["path"] for item in listing
+                            if pattern.fullmatch(item.get("path") or "")]
     except (TypeError, AttributeError, KeyError) as err:
         raise UnexpectedError(f"Unexpected geocodes listing: {err}") from err
     if not names:
@@ -214,19 +230,19 @@ def _newest_geocodes_name(listing, pattern=GEOCODES_NAME, what="geocodes"):
     return max(names)
 
 
-def _listing():
+def _listing() -> Any:
     try:
         return _get(GEOCODES_LISTING).json()
     except ValueError as err:
         raise UnexpectedError(f"Unexpected geocodes listing: {err}") from err
 
 
-def latest_geocodes_name():
+def latest_geocodes_name() -> str:
     """The name of MeteoAlarm's newest geocodes file"""
     return _newest_geocodes_name(_listing())
 
 
-def parse_aliases(text):
+def parse_aliases(text: str) -> Aliases:
     """{(type, code): EMMA_ID} from the aliases file (CODE,ALIAS_CODE,ALIAS_TYPE)"""
     rows = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
     if not {"CODE", "ALIAS_CODE", "ALIAS_TYPE"} <= set(rows.fieldnames or []):
@@ -237,26 +253,28 @@ def parse_aliases(text):
 
 # The steps of get_aliases() that fetch nothing, shared with the async client
 
-def _fresh_aliases():
+def _fresh_aliases() -> Aliases | None:
     """The cached aliases when checked within ALIASES_MAX_AGE, else None"""
     if _aliases and _utcnow() - _aliases["checked"] < ALIASES_MAX_AGE:
-        return _aliases["map"]
+        mapping: Aliases = _aliases["map"]
+        return mapping
     return None
 
 
-def _store_aliases(version, mapping):
+def _store_aliases(version: str, mapping: Aliases) -> Aliases:
     _aliases.update(map=mapping, version=version, checked=_utcnow())
     return mapping
 
 
-def _aliases_failed(err):
+def _aliases_failed(err: Exception) -> Aliases:
     """After a failed download: the cached aliases, however old, or raise"""
     if _aliases:
-        return _aliases["map"]
+        mapping: Aliases = _aliases["map"]
+        return mapping
     raise err
 
 
-def get_aliases():
+def get_aliases() -> Aliases:
     """The aliases file as {(type, code): EMMA_ID}, downloaded when first
     needed and again when a newer file appears (checked daily).
 
@@ -282,7 +300,7 @@ def get_aliases():
         return _aliases_failed(err)
 
 
-def iter_geocodes(text):
+def iter_geocodes(text: str) -> Iterator[JSONObject]:
     """The features of a geocodes file (a GeoJSON FeatureCollection), one at a
     time, so the 33 MB file is never decoded into memory all at once"""
     match = re.search(r'"features"\s*:\s*\[', text)
@@ -302,7 +320,7 @@ def iter_geocodes(text):
         yield feature
 
 
-def resolve_geocodes(latitude, longitude, text, version):
+def resolve_geocodes(latitude: float, longitude: float, text: str, version: str) -> JSONObject:
     """The EMMA_ID areas containing a point, from a geocodes file's text.
 
     Returns the dict that Meteoalert(geocodes=...) and update_geocodes() take:
@@ -324,7 +342,7 @@ def resolve_geocodes(latitude, longitude, text, version):
         properties = feature.get("properties") or {}
         if properties.get("type") == "EMMA_ID" and properties.get("code"):
             inside = point_in_geometry(point, feature.get("geometry") or {})
-            country = properties.get("country")
+            country: Any = properties.get("country")
             areas.append((properties["code"], ISO_COUNTRIES.get(country, country), inside))
     countries = {country for _, country, inside in areas if inside}
     return {
@@ -339,7 +357,8 @@ def resolve_geocodes(latitude, longitude, text, version):
     }
 
 
-def update_geocodes(latitude, longitude, geocodes=None, outdated=False):
+def update_geocodes(latitude: float, longitude: float, geocodes: JSONObject | None = None,
+                    outdated: bool = False) -> JSONObject:
     """The EMMA_ID areas for a point, downloaded only when needed.
 
     Pass the dict from the last call (or None the first time) and store what
@@ -355,7 +374,7 @@ def update_geocodes(latitude, longitude, geocodes=None, outdated=False):
     """
     point = (float(latitude), float(longitude))
     same_point = _is_same_point(point, geocodes)
-    if same_point and _is_fresh(geocodes, outdated):
+    if geocodes and same_point and _is_fresh(geocodes, outdated):
         return geocodes
 
     ref = "master"
@@ -367,7 +386,7 @@ def update_geocodes(latitude, longitude, geocodes=None, outdated=False):
         # A first setup shouldn't depend on the listing
         ref, version = GEOCODES_FALLBACK
 
-    if same_point and geocodes.get("version") == version:
+    if geocodes and same_point and geocodes.get("version") == version:
         return _rechecked(geocodes)
     url = GEOCODES_FILE.format(ref=ref, name=version)
     text = _decode(_get(url).content, url)
@@ -377,11 +396,11 @@ def update_geocodes(latitude, longitude, geocodes=None, outdated=False):
 # The steps of update_geocodes() that fetch nothing, shared with
 # async_update_geocodes()
 
-def _is_same_point(point, geocodes):
-    return bool(geocodes) and (geocodes.get("latitude"), geocodes.get("longitude")) == point
+def _is_same_point(point: Point, geocodes: JSONObject | None) -> bool:
+    return bool(geocodes and (geocodes.get("latitude"), geocodes.get("longitude")) == point)
 
 
-def _is_fresh(geocodes, outdated):
+def _is_fresh(geocodes: JSONObject, outdated: bool) -> bool:
     """Whether geocodes were checked recently enough to skip the listing"""
     max_age = GEOCODES_OUTDATED_MAX_AGE if outdated else GEOCODES_MAX_AGE
     try:
@@ -391,7 +410,7 @@ def _is_fresh(geocodes, outdated):
     return _utcnow() - checked < max_age
 
 
-def _rechecked(geocodes):
+def _rechecked(geocodes: JSONObject) -> JSONObject:
     return {**geocodes, "checked": _utcnow().isoformat()}
 
 
@@ -401,9 +420,11 @@ class _MeteoalertBase:
 
     endpoint = "https://feeds.meteoalarm.org/api/v1/warnings/feeds-{0}"
 
-    def __init__(self, country, province=None, language="en-GB",
-                 latitude=None, longitude=None, geocodes=None, *, partial=False,
-                 include_green=False, expired_max_age=EXPIRED_MAX_AGE):
+    def __init__(self, country: str, province: str | None = None, language: str = "en-GB",
+                 latitude: float | None = None, longitude: float | None = None,
+                 geocodes: JSONObject | None = None, *, partial: bool = False,
+                 include_green: bool = False,
+                 expired_max_age: timedelta | None = EXPIRED_MAX_AGE) -> None:
         """Alerts for a province (name or EMMA_ID code), a point, or both.
 
         latitude/longitude match alerts whose area polygon contains the point,
@@ -442,25 +463,27 @@ class _MeteoalertBase:
         self.country = country.lower()
         self.province = province
         self.language = language
-        self.point = None if latitude is None else (float(latitude), float(longitude))
+        self.point: Point | None = (
+            None if latitude is None or longitude is None else (float(latitude), float(longitude)))
         self.geocodes = geocodes
         self.geocodes_outdated = False
         self.partial = partial
         self.include_green = include_green
         self.expired_max_age = expired_max_age
         self.province_matched = False
-        self.partial_areas = []
-        self._aliases = {}
+        self.partial_areas: list[str] = []
+        self._aliases: Aliases = {}
 
-    def _feed_url(self):
+    def _feed_url(self) -> str:
         return self.endpoint.format(self.country)
 
-    def _alerts(self, warnings):
+    def _alerts(self, warnings: list[Any]) -> list[JSONObject]:
         """The CAP alerts in a JSON feed's warnings, in feed order, leaving out
         repeats and, unless asked for, green ones (awareness level 1: no
         warning) and those that expired more than expired_max_age ago. The
         JSON feed keeps days of them, which the legacy Atom feed didn't."""
-        alerts, seen = [], set()
+        alerts: list[JSONObject] = []
+        seen = set()
         for warning in warnings:
             alert = warning.get("alert") if isinstance(warning, dict) else None
             if not isinstance(alert, dict):
@@ -476,21 +499,21 @@ class _MeteoalertBase:
         return alerts
 
     @staticmethod
-    def _is_green(info):
+    def _is_green(info: JSONObject) -> bool:
         """Whether a CAP info's awareness_level is 1 (green: no warning)"""
         for parameter in _as_list(info.get("parameter")):
             if isinstance(parameter, dict) and parameter.get("valueName") == "awareness_level":
                 return bool(re.match(r"\s*1\b", str(parameter.get("value"))))
         return False
 
-    def _expired_long_ago(self, expires):
+    def _expired_long_ago(self, expires: Any) -> bool:
         moment = _moment(expires)
         if self.expired_max_age is None or moment is None:
             return False
         return moment <= _utcnow() - self.expired_max_age
 
     @staticmethod
-    def _entries(alert):
+    def _entries(alert: JSONObject) -> Iterator[JSONObject]:
         """An alert's areas, one per area and language, as dicts with the
         legacy Atom feed's keys (cap:areaDesc, cap:geocode, cap:polygon), so
         is_location_match() and the other matching methods take either"""
@@ -503,7 +526,7 @@ class _MeteoalertBase:
                            "cap:geocode": area.get("geocode"),
                            "cap:polygon": area.get("polygon")}
 
-    def _needs_aliases(self, alerts):
+    def _needs_aliases(self, alerts: list[JSONObject]) -> bool:
         """Whether matching needs the aliases file: when geocodes or a province
         that looks like an EMMA_ID is to be matched, and an area in the feed
         has codes but no EMMA_ID among them"""
@@ -518,7 +541,8 @@ class _MeteoalertBase:
                     return True
         return False
 
-    def _matching(self, alerts, aliases=None):
+    def _matching(self, alerts: list[JSONObject],
+                  aliases: Aliases | None = None) -> list[JSONObject]:
         """The alerts with an area matching the location, in feed order. Also
         sets geocodes_outdated, province_matched and partial_areas. aliases
         ({(type, code): EMMA_ID}) maps the feed's other codes to EMMA_IDs."""
@@ -527,7 +551,7 @@ class _MeteoalertBase:
         known = set((self.geocodes or {}).get("known") or [])
         self.geocodes_outdated = False
         self.province_matched = False
-        partial_areas = {}
+        partial_areas: dict[str, str] = {}
 
         matching = []
         for alert in alerts:
@@ -554,7 +578,7 @@ class _MeteoalertBase:
         self.partial_areas = sorted(partial_areas.values(), key=str.casefold)
         return matching
 
-    def _ranked(self, alerts, include_expired):
+    def _ranked(self, alerts: list[JSONObject], include_expired: bool) -> list[JSONObject]:
         """The alerts parsed, most severe first"""
         parsed = [self._parse_alert(alert) for alert in alerts]
         if not include_expired:
@@ -562,7 +586,7 @@ class _MeteoalertBase:
             parsed = [a for a in parsed if not self.is_expired(a.get("expires"))]
         return sorted(parsed, key=self.alert_rank, reverse=True)
 
-    def _parse_alert(self, alert):
+    def _parse_alert(self, alert: JSONObject) -> JSONObject:
         """The CAP info in the requested language (or the first one) as a dict,
         plus the message fields needed to track an alert across updates"""
         infos = [info for info in _as_list(alert.get("info")) if isinstance(info, dict)]
@@ -571,7 +595,7 @@ class _MeteoalertBase:
         info = next((i for i in infos if self.language in (i.get("language") or "")),
                     infos[0])
 
-        data = {}
+        data: JSONObject = {}
         for key, value in info.items():
             # The JSON feed gives fields CAP allows several of (category,
             # responseType) as lists; one value reads as before, as text
@@ -581,7 +605,8 @@ class _MeteoalertBase:
                 data[key] = value
         for parameter in _as_list(info.get("parameter")):
             if isinstance(parameter, dict):
-                data[parameter.get("valueName")] = parameter.get("value")
+                name: Any = parameter.get("valueName")
+                data[name] = parameter.get("value")
 
         # Each CAP message has its own identifier; an Update or Cancel lists
         # the messages it replaces in references
@@ -591,15 +616,15 @@ class _MeteoalertBase:
         data["sent"] = alert.get("sent")
         return data
 
-    def alert_rank(self, data):
+    def alert_rank(self, data: JSONObject) -> tuple[bool, bool, int, int, bool, float, str]:
         """Sort key for an alert, the highest first: (not expired, not green,
         awareness level, severity, started, earliest onset, identifier). A
         green alert (level 1: no warning, kept with include_green=True) ranks
         below any other. Between equally severe alerts, one that has started
         comes before one that hasn't, then the earliest onset; the identifier
         only keeps the order from depending on the feed's."""
-        level = re.match(r"\s*(\d+)", data.get("awareness_level") or "")
-        level = int(level.group(1)) if level else 0
+        match = re.match(r"\s*(\d+)", data.get("awareness_level") or "")
+        level = int(match.group(1)) if match else 0
         severity = data.get("severity")
         # CAP: without an onset, an alert starts when it takes effect, and
         # without that, when it's sent
@@ -616,17 +641,17 @@ class _MeteoalertBase:
         )
 
     @staticmethod
-    def is_expired(expires):
+    def is_expired(expires: Any) -> bool:
         """Whether a CAP time (2024-01-01T12:00:00+01:00) is in the past"""
         moment = _moment(expires)
         return moment is not None and moment <= _utcnow()
 
-    def _suggested_areas(self, alerts, name):
+    def _suggested_areas(self, alerts: list[JSONObject], name: str | None) -> list[str]:
         """The area names in the alerts that contain name, ignoring case, sorted.
 
         Each is a whole area as is_location_match() splits areaDesc, so it
         matches when used as the province."""
-        areas = {}
+        areas: dict[str, str] = {}
         for alert in alerts:
             for entry in self._entries(alert):
                 for area in self._containing_areas(
@@ -635,7 +660,8 @@ class _MeteoalertBase:
         return sorted(areas.values(), key=str.casefold)
 
     @staticmethod
-    def _containing_areas(entry, name, exclude_whole=True):
+    def _containing_areas(entry: JSONObject, name: str | None,
+                          exclude_whole: bool = True) -> list[str]:
         """The whole areas in an entry's areaDesc whose names contain name,
         ignoring case, leaving out one that is name itself unless
         exclude_whole is False"""
@@ -649,7 +675,7 @@ class _MeteoalertBase:
                 areas.append(area)
         return areas
 
-    def is_location_match(self, entry, province):
+    def is_location_match(self, entry: JSONObject, province: str) -> bool:
         # Attempt to match the province first by name, as a whole area in the
         # areaDesc list: "Savoie" doesn't match "Haute Savoie", nor "Ceuta"
         # "Costa - Ceuta". Feeds separate areas with "," ";" or "|", and some
@@ -668,14 +694,14 @@ class _MeteoalertBase:
         return bool(code) and code in codes
 
     @staticmethod
-    def is_point_match(entry, point):
+    def is_point_match(entry: JSONObject, point: Point) -> bool:
         """Whether (lat, lon) is inside any of the entry's cap:polygon areas"""
         polygons = entry.get("cap:polygon") or []
         if not isinstance(polygons, list):
             polygons = [polygons]
         return any(point_in_polygon(point, parse_polygon(text)) for text in polygons)
 
-    def _entry_emma_ids(self, entry):
+    def _entry_emma_ids(self, entry: JSONObject) -> set[str]:
         """The entry's EMMA_IDs, including those its other codes are aliases
         of. Some feeds give areas only as NUTS, FIPS or CISORP codes (France,
         Belgium, Romania, Ireland, Czechia...)."""
@@ -689,15 +715,16 @@ class _MeteoalertBase:
         return codes
 
     @staticmethod
-    def emma_ids(entry):
+    def emma_ids(entry: JSONObject) -> set[str]:
         """The entry's EMMA_ID codes, from its geocodes and, in a legacy Atom
         feed entry, its links: https://meteoalarm.org?geocode=EMMA_ID:FR035
         """
         geocodes = entry.get("cap:geocode") or []
         if not isinstance(geocodes, list):
             geocodes = [geocodes]
-        codes = {geocode.get("value") for geocode in geocodes
-                 if isinstance(geocode, dict) and geocode.get("valueName") == "EMMA_ID"}
+        codes = {geocode["value"] for geocode in geocodes
+                 if isinstance(geocode, dict) and geocode.get("valueName") == "EMMA_ID"
+                 and isinstance(geocode.get("value"), str)}
         links = entry.get("link") or []
         if not isinstance(links, list):
             links = [links]
@@ -706,7 +733,7 @@ class _MeteoalertBase:
                 codes.update(LINK_EMMA_ID.findall(link.get("@href") or ""))
         return codes
 
-    def check_status_code(self, status_code):
+    def check_status_code(self, status_code: int) -> None:
         if status_code == 404:
             # MeteoAlarm sometimes briefly returns 404 for valid countries too
             raise WrongCountry(
@@ -721,7 +748,7 @@ class Meteoalert(_MeteoalertBase):
     """Alerts from MeteoAlarm, fetched with requests. With asyncio, use
     AsyncMeteoalert instead."""
 
-    def get_alert(self):
+    def get_alert(self) -> JSONObject:
         """The most severe alert for the location, or {} when there is none.
 
         See get_alerts() for the order.
@@ -729,7 +756,7 @@ class Meteoalert(_MeteoalertBase):
         alerts = self.get_alerts()
         return alerts[0] if alerts else {}
 
-    def get_alerts(self, include_expired=True):
+    def get_alerts(self, include_expired: bool = True) -> list[JSONObject]:
         """Every alert for the location, most severe first.
 
         Unexpired alerts come first, then the highest awareness level (or CAP
@@ -742,7 +769,7 @@ class Meteoalert(_MeteoalertBase):
         aliases = get_aliases() if self._needs_aliases(alerts) else {}
         return self._ranked(self._matching(alerts, aliases), include_expired)
 
-    def suggest_areas(self, name=None):
+    def suggest_areas(self, name: str | None = None) -> list[str]:
         """Area names in the country's feed that contain name (by default the
         province), ignoring case: for a name that matches nothing, the whole
         names it may be part of, such as 'Coast and fjords in Rogaland' for
@@ -751,7 +778,7 @@ class Meteoalert(_MeteoalertBase):
         alerts = self._alerts(_parse_feed(self._fetch(self._feed_url())))
         return self._suggested_areas(alerts, name)
 
-    def _fetch(self, url):
+    def _fetch(self, url: str) -> str:
         """The feed's text, raising WrongCountry for a 404"""
         response = _request(url, read_timeout=FEED_TIMEOUT)
         self.check_status_code(response.status_code)
