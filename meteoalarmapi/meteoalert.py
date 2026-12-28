@@ -125,6 +125,9 @@ ALIASES_NAME = re.compile(r"MeteoAlarm_Geocodes-Aliases_\d{4}_\d{2}_\d{2}\.csv")
 ALIASES_FALLBACK = ("b6acb3f8de9d2a34692c9409b54c4fae016bdaec",
                     "MeteoAlarm_Geocodes-Aliases_2026_11_13.csv")
 ALIASES_MAX_AGE = timedelta(days=1)
+# The two EU country codes that aren't ISO 3166 ones. The geocodes file has
+# used ISO codes so far, but EU sources often use these.
+ISO_COUNTRIES = {"UK": "GB", "EL": "GR"}
 # {"map": {(type, code): EMMA_ID}, "version": file name, "checked": datetime},
 # shared by Meteoalert and AsyncMeteoalert
 _aliases = {}
@@ -309,11 +312,11 @@ def resolve_geocodes(latitude, longitude, text, version):
 
     countries and covered_countries tell whether the point is in the country
     whose feed is read: the codes of the countries whose areas contain it, and
-    of every country with areas in the file (ISO 3166). The outlines
-    are coarse, so near a border a point can be in no area or only in a
-    neighbour's. So it's likely outside a country that is in covered_countries
-    when countries isn't empty and doesn't have it; otherwise the file can't
-    tell.
+    of every country with areas in the file, always as ISO 3166 codes (GB
+    and GR, even if the file says UK or EL). The outlines are coarse, so near
+    a border a point can be in no area or only in a neighbour's. So it's
+    likely outside a country that is in covered_countries when countries isn't
+    empty and doesn't have it; otherwise the file can't tell.
     """
     point = (float(latitude), float(longitude))
     areas = []
@@ -321,7 +324,8 @@ def resolve_geocodes(latitude, longitude, text, version):
         properties = feature.get("properties") or {}
         if properties.get("type") == "EMMA_ID" and properties.get("code"):
             inside = point_in_geometry(point, feature.get("geometry") or {})
-            areas.append((properties["code"], properties.get("country"), inside))
+            country = properties.get("country")
+            areas.append((properties["code"], ISO_COUNTRIES.get(country, country), inside))
     countries = {country for _, country, inside in areas if inside}
     return {
         "codes": [code for code, _, inside in areas if inside],
