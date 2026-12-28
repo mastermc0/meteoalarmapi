@@ -11,9 +11,10 @@ A Python wrapper for MeteoAlarm's JSON API (`feeds.meteoalarm.org/api/v1/warning
 ```bash
 pip install -e ".[test]" ruff
 ruff check .
+mypy
 pytest tests
 ```
-CI runs both on Python 3.10–3.14 (`.github/workflows/tests.yml`).
+CI runs all three on Python 3.10–3.14 (`.github/workflows/tests.yml`).
 
 `python scripts/sweep_geocodes.py` checks point matching against MeteoAlarm's live geocodes file, aliases file and every country feed, and whether `ALIASES_FALLBACK` pins the newest aliases file. It needs the network, so it isn't in CI: run it before a release and when MeteoAlarm publishes a new geocodes or aliases file.
 

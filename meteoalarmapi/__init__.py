@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, Any
+
 from .meteoalert import (
     Meteoalert,
     ServerError,
@@ -5,6 +7,9 @@ from .meteoalert import (
     WrongCountry,
     update_geocodes,
 )
+
+if TYPE_CHECKING:
+    from .aio import AsyncMeteoalert, async_update_geocodes
 
 __all__ = [
     "AsyncMeteoalert",
@@ -19,7 +24,7 @@ __all__ = [
 _ASYNC = ("AsyncMeteoalert", "async_update_geocodes")
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> Any:
     # The async client needs aiohttp, an optional extra, so it's imported
     # only when asked for
     if name in _ASYNC:

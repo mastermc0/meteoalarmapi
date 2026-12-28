@@ -16,11 +16,12 @@ dependencies = ["requests"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
+    "Typing :: Typed",
 ]
 
 [project.optional-dependencies]
 async = ["aiohttp"]
-test = ["pytest", "requests-mock", "aiohttp", "aioresponses"]
+test = ["pytest", "requests-mock", "aiohttp", "aioresponses", "mypy", "types-requests"]
 
 [project.urls]
 Source = "https://github.com/mastermc0/meteoalarmapi"
@@ -32,3 +33,7 @@ include = ["meteoalarmapi", "tests", "README.md", "CHANGELOG.md", "LICENSE"]
 
 [tool.ruff]
 line-length = 100
+
+[tool.mypy]
+files = ["meteoalarmapi"]
+strict = true
