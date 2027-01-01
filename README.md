@@ -85,6 +85,25 @@ meteo = Meteoalert('spain', 'Ibiza', expired_max_age=timedelta(days=1))
 
 Alerts are ranked with current ones first, then by awareness level (`awareness_level`, e.g. `3; Orange; Severe`), then by CAP severity. Between alerts that rank equally, ones that have started come first, then the earliest `onset`.
 
+## New, updated and ended alerts
+
+`AlertTracker` tells what changed between two updates, for example to send one notification per warning. Keep one for each location and pass it every result of `get_alerts()`:
+
+```python
+from meteoalarmapi import AlertTracker
+
+tracker = AlertTracker()
+tracker.update(meteo.get_alerts())  # the first time there's nothing to compare with: []
+
+# later, e.g. every 5 minutes
+for change in tracker.update(meteo.get_alerts()):
+    print(change.type, change.alert['event'])  # 'issued', 'updated' or 'ended'
+    if change.type == 'updated':
+        print('was', change.previous['awareness_level'])
+```
+
+Many countries don't link an update to the alert it replaces, so an alert also counts as an update when one for the same hazard and an overlapping time has just left the feed. That's a judgement and can be wrong now and then. Updates that change neither the level nor the times aren't reported, nor are repeats of an alert that's still listed. `tracker.known` is a JSON-safe list of the current alerts: store it, and pass it to `AlertTracker(known)` to carry on after a restart.
+
 ## asyncio
 
 `AsyncMeteoalert` is the same client for asyncio, on [aiohttp](https://docs.aiohttp.org/). Install it with the `async` extra:
@@ -126,6 +145,7 @@ Reading the feed (over 10 MB for some countries) and the geocodes file runs in t
 - An alert listed several times in the feed (once per language or area) is returned only once.
 - A 5xx from MeteoAlarm is retried once, 2 seconds later, since its servers return brief, random 500s (0.10.0).
 - Each alert includes the CAP `identifier`, `message_type`, `references` and `sent`.
+- `AlertTracker` tells which alerts are new, updated or ended since the last update (0.14.0).
 - Python 3.10 or newer is required.
 - Type hints and a `py.typed` marker, checked with `mypy --strict` (0.13.0).
 
