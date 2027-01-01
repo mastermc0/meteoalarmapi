@@ -85,6 +85,14 @@ meteo = Meteoalert('spain', 'Ibiza', expired_max_age=timedelta(days=1))
 
 Alerts are ranked with current ones first, then by awareness level (`awareness_level`, e.g. `3; Orange; Severe`), then by CAP severity. Between alerts that rank equally, ones that have started come first, then the earliest `onset`.
 
+`awareness_level()` gives an alert's level as a number: 1 green (no warning), 2 yellow, 3 orange or 4 red, or `None` for an alert without one:
+
+```python
+from meteoalarmapi import awareness_level
+
+awareness_level(meteo.get_alert())  # 3 for '3; Orange; Severe'
+```
+
 ## New, updated and ended alerts
 
 `AlertTracker` tells what changed between two updates, for example to send one notification per warning. Keep one for each location and pass it every result of `get_alerts()`:

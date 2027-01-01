@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal, NamedTuple
 
 from . import meteoalert
-from .meteoalert import SEVERITIES, JSONObject, _moment
+from .meteoalert import SEVERITIES, JSONObject, _moment, awareness_level
 
 ISSUED: Literal["issued"] = "issued"
 UPDATED: Literal["updated"] = "updated"
@@ -119,7 +119,7 @@ def _warns(alert: JSONObject, now: datetime) -> bool:
     return not (
         alert.get("message_type") == "Cancel"
         or alert.get("responseType") == "AllClear"
-        or _level(alert) == 1
+        or awareness_level(alert) == 1
         or _expired(alert, now)
         or sent and expires and expires <= sent + WITHDRAWN_WITHIN)
 
@@ -135,9 +135,9 @@ def _references(alert: JSONObject) -> list[str]:
 
 def _level(alert: JSONObject) -> int:
     """The awareness level (1 to 4), or from the severity without one"""
-    match = re.match(r"\s*(\d+)", str(alert.get("awareness_level") or ""))
-    if match:
-        return int(match.group(1))
+    level = awareness_level(alert)
+    if level is not None:
+        return level
     severity = alert.get("severity")
     return SEVERITIES.index(severity) if severity in SEVERITIES else 0
 

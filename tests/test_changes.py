@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from meteoalarmapi import AlertTracker
+from meteoalarmapi import AlertTracker, awareness_level
 from meteoalarmapi import meteoalert as core
 
 
@@ -24,6 +24,21 @@ def alert(identifier, start="31 10:00", end="31 18:00", level=2, sent="30 08:00"
 def refers_to(*identifiers):
     return {"message_type": "Update", "references": " ".join(
         f"the weather service,{i},2026-12-30T08:00:00+00:00" for i in identifiers)}
+
+
+class TestAwarenessLevel(unittest.TestCase):
+
+    def test_awareness_level(self):
+        for text, level in (("1; green; Minor", 1), ("2; yellow; Moderate", 2),
+                            (" 3; Orange; Severe", 3), ("4", 4),
+                            ("", None), ("orange", None), (None, None)):
+            with self.subTest(text=text):
+                self.assertEqual(awareness_level({"awareness_level": text}), level)
+
+    def test_not_from_the_severity(self):
+        """Yellow warnings are often sent with a Minor severity"""
+        self.assertIsNone(awareness_level({"severity": "Minor"}))
+        self.assertIsNone(awareness_level({}))
 
 
 class TestAlertTracker(unittest.TestCase):
@@ -60,6 +75,10 @@ class TestAlertTracker(unittest.TestCase):
         restored = AlertTracker(json.loads(json.dumps(tracker.known)))
         changes = restored.update([alert("a"), alert("b", awareness_type="3; Thunderstorm")])
         self.assertEqual([(c.type, c.alert["identifier"]) for c in changes], [("issued", "b")])
+
+    def test_minor_severity_without_a_level_is_a_warning(self):
+        new = alert("a", awareness_level=None, severity="Minor")
+        self.assertEqual(self.changes([], [new]), [("issued", "a", None)])
 
     def test_linked_update(self):
         new = alert("b", level=3, **refers_to("a"))

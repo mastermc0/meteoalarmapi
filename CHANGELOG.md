@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## meteoalarmapi 0.14.0 - Unreleased
 - Added `AlertTracker`, which tells what changed for a location between two calls to `get_alerts()` or `async_get_alerts()`: alerts that were `issued`, `updated` or `ended`, each as an `AlertChange` (#14). Following CAP `references` isn't enough, since some countries never link an update to the alert it replaces and others send an all-clear and a new alert. In a 48-hour recording of every feed, 38% of the alerts that looked new only replaced another. So an unlinked alert also counts as an update when one for the same hazard and an overlapping time left the feed. Updates that change neither the level nor the times, and repeats of an alert still listed, aren't reported. It makes no requests, and what it knows is JSON-safe, so it can carry on after a restart.
+- Added `awareness_level()`, which gives an alert's level as a number, 1 (green) to 4 (red), or `None` for an alert without one (#13).
 
 ## meteoalarmapi 0.13.0 - 2026-12-28
 - The library has type hints and a `py.typed` marker, so mypy and other type checkers check code that uses it, as Home Assistant's `strict-typing` rule needs. It passes `mypy --strict`, which CI now runs. Alerts and the `update_geocodes()` dict are typed as `dict[str, Any]`, since their keys depend on the feed.

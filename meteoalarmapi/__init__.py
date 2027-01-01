@@ -6,6 +6,7 @@ from .meteoalert import (
     ServerError,
     UnexpectedError,
     WrongCountry,
+    awareness_level,
     update_geocodes,
 )
 
@@ -21,6 +22,7 @@ __all__ = [
     "UnexpectedError",
     "WrongCountry",
     "async_update_geocodes",
+    "awareness_level",
     "update_geocodes",
 ]
 

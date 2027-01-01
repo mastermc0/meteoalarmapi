@@ -191,6 +191,14 @@ def _moment(value: Any) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
+def awareness_level(alert: JSONObject) -> int | None:
+    """The number of an alert's awareness level ("3; orange; Severe"): 1 green
+    (no warning), 2 yellow, 3 orange or 4 red. None if the alert has no level:
+    it isn't taken from the severity, as the two often differ."""
+    match = re.match(r"\s*(\d+)", str(alert.get("awareness_level") or ""))
+    return int(match.group(1)) if match else None
+
+
 def _request(url: str, read_timeout: float | None = None) -> requests.Response:
     """requests.get(url), retried once after RETRY_DELAY when the server
     returns a 5xx. Other errors raise UnexpectedError. read_timeout replaces
@@ -623,8 +631,7 @@ class _MeteoalertBase:
         below any other. Between equally severe alerts, one that has started
         comes before one that hasn't, then the earliest onset; the identifier
         only keeps the order from depending on the feed's."""
-        match = re.match(r"\s*(\d+)", data.get("awareness_level") or "")
-        level = int(match.group(1)) if match else 0
+        level = awareness_level(data) or 0
         severity = data.get("severity")
         # CAP: without an onset, an alert starts when it takes effect, and
         # without that, when it's sent
