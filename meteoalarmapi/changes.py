@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from . import meteoalert
 from .meteoalert import SEVERITIES, JSONObject, _moment, awareness_level
@@ -81,8 +81,10 @@ class AlertTracker:
         for key, alert in added.items():
             linked = [before[old] for old in _references(alert) if old in before]
             if linked:
-                # The newest, when it lists every version before it
-                replaced[key] = max(linked, key=lambda old: _moment(old.get("sent")) or _MIN)
+                # The newest, when it lists every version before it, and the
+                # most alike of several sent together
+                replaced[key] = max(linked, key=lambda old: (
+                    _moment(old.get("sent")) or _MIN, _likeness(alert, old, now)))
                 for old in linked:
                     gone.pop(old["identifier"], None)
         replaced.update(_pair(
@@ -170,6 +172,12 @@ def _content(alert: JSONObject, now: datetime) -> tuple[int, datetime, datetime]
     return _level(alert), max(start, now), end
 
 
+def _likeness(new: JSONObject, old: JSONObject, now: datetime) -> tuple[bool, int, timedelta]:
+    """How alike two alerts are, the most alike highest"""
+    return (_content(new, now) == _content(old, now),
+            -abs(_level(new) - _level(old)), _overlap(new, old))
+
+
 def _repeats(alert: JSONObject, other: JSONObject, now: datetime) -> bool:
     """Whether an alert says nothing that another one doesn't: a copy, or one
     from another batch within the other's time and no more severe"""
@@ -190,12 +198,11 @@ def _pair(added: list[JSONObject], gone: list[JSONObject],
           now: datetime) -> dict[str, JSONObject]:
     """{identifier: the alert it replaces}, one to one and the most alike
     first: one old alert split into several is one update, and the rest new"""
-    def likeness(new: JSONObject, old: JSONObject) -> tuple[bool, bool, int, timedelta, str, str]:
-        return (new.get("event") == old.get("event"), _content(new, now) == _content(old, now),
-                -abs(_level(new) - _level(old)), _overlap(new, old),
+    def rank(new: JSONObject, old: JSONObject) -> tuple[Any, ...]:
+        return (new.get("event") == old.get("event"), _likeness(new, old, now),
                 new["identifier"], old["identifier"])
 
-    candidates = sorted(((likeness(new, old), new, old) for new in added for old in gone
+    candidates = sorted(((rank(new, old), new, old) for new in added for old in gone
                          if _same_hazard(new, old) and _overlap(new, old)),
                         key=lambda candidate: candidate[0], reverse=True)
     pairs: dict[str, JSONObject] = {}

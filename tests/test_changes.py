@@ -84,6 +84,17 @@ class TestAlertTracker(unittest.TestCase):
         new = alert("b", level=3, **refers_to("a"))
         self.assertEqual(self.changes([alert("a")], [new]), [("updated", "b", "a")])
 
+    def test_linked_update_of_several_sent_together(self):
+        """Spain's updates list them in any order, so the most alike is the previous one"""
+        yellow = alert("y", "31 10:00", "31 12:00", level=2)
+        orange = alert("o", "31 12:00", "31 23:00", level=3)
+        for order in (("y", "o"), ("o", "y")):
+            with self.subTest(order=order):
+                same = alert("b", "31 12:00", "31 23:00", level=3, **refers_to(*order))
+                self.assertEqual(self.changes([yellow, orange], [same]), [])
+                red = alert("b", "31 12:00", "31 23:00", level=4, **refers_to(*order))
+                self.assertEqual(self.changes([yellow, orange], [red]), [("updated", "b", "o")])
+
     def test_linked_update_may_change_the_hazard_and_times(self):
         new = alert("b", "31 20:00", "31 23:00", awareness_type="2; snow-ice", **refers_to("a"))
         self.assertEqual(self.changes([alert("a")], [new]), [("updated", "b", "a")])
