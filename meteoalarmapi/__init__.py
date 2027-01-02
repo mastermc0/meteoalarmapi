@@ -1,10 +1,12 @@
 from typing import TYPE_CHECKING, Any
 
+from .changes import AlertChange, AlertTracker
 from .meteoalert import (
     Meteoalert,
     ServerError,
     UnexpectedError,
     WrongCountry,
+    awareness_level,
     update_geocodes,
 )
 
@@ -12,12 +14,15 @@ if TYPE_CHECKING:
     from .aio import AsyncMeteoalert, async_update_geocodes
 
 __all__ = [
+    "AlertChange",
+    "AlertTracker",
     "AsyncMeteoalert",
     "Meteoalert",
     "ServerError",
     "UnexpectedError",
     "WrongCountry",
     "async_update_geocodes",
+    "awareness_level",
     "update_geocodes",
 ]
 
